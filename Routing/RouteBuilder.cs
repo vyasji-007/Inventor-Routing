@@ -71,6 +71,68 @@ internal sealed class RouteBuilder
         if (def.SurfaceBodies.Count != 0)
             throw new InvalidOperationException("The default metric part template must be empty.");
         part.UnitsOfMeasure.LengthUnits = UnitsTypeEnum.kMillimeterLengthUnits;
+        var feature = segment.IsReducer ? BuildReducer(def,segment) : BuildConstantSection(def,segment);
+        if (!part.Update2(false) || feature.HealthStatus != HealthStatusEnum.kUpToDateHealth ||
+            def.SurfaceBodies.Count != 1 || !def.SurfaceBodies[1].IsSolid)
+            throw new InvalidOperationException("The hollow part failed to regenerate.");
+        // Parallel circular sections vary linearly along a reducer, even when offset.
+        double Volume(double a,double b) => Math.PI*segment.Length*(a*a+a*b+b*b)/12;
+        double expected = Volume(od,segment.OutletOD)-Volume(id,segment.OutletID);
+        if (Math.Abs(def.MassProperties.Volume-expected) > expected*1e-5)
+            throw new InvalidOperationException("The part volume does not match the selected section.");
+    }
+
+    private PartFeature BuildReducer(PartComponentDefinition def,Segment segment)
+    {
+        var inlet = def.WorkPlanes[3];
+        var outlet = def.WorkPlanes.AddByPlaneAndOffset(inlet,segment.Length);
+        ((PlaneAndOffsetWorkPlaneDef)outlet.Definition).Offset.Name = "ReducerLength";
+        outlet.Visible = false;
+        Profile Section(WorkPlane plane,string name,double diameter,bool offset)
+        {
+            var sketch = def.Sketches.Add(plane,false);
+            sketch.Name = name+" section";
+            var circle = sketch.SketchCircles.AddByCenterRadius(tg.CreatePoint2d(offset ? segment.Offset : 0,0),diameter/2);
+            var center = circle.CenterSketchPoint;
+            // A fixed local datum forces diameter changes to move both outlet circles.
+            var origin = offset ? sketch.SketchPoints.Add(tg.CreatePoint2d(0,0),false) : center;
+            sketch.GeometricConstraints.AddGround((SketchEntity)origin);
+            var dim = sketch.DimensionConstraints.AddDiameter((SketchEntity)circle,
+                tg.CreatePoint2d(center.Geometry.X+diameter*0.65,diameter*0.35)).Parameter;
+            dim.Name = name;
+            dim.Value = diameter;
+            if (offset)
+            {
+                sketch.GeometricConstraints.AddHorizontalAlign(origin,center);
+                var shift = sketch.DimensionConstraints.AddTwoPointDistance(origin,center,
+                    DimensionOrientationEnum.kHorizontalDim,tg.CreatePoint2d(segment.Offset/2,-diameter*0.7)).Parameter;
+                if (name=="OutletOD")
+                {
+                    shift.Name = "ReducerOffset";
+                    shift.Expression = "abs(InletOD - OutletOD) / 2";
+                }
+                else shift.Expression = "ReducerOffset";
+            }
+            return sketch.Profiles.AddForSolid(true);
+        }
+        var lofts = def.Features.LoftFeatures;
+        LoftFeature Loft(string suffix,double from,double to,PartFeatureOperationEnum operation)
+        {
+            var sections = app.TransientObjects.CreateObjectCollection();
+            sections.Add(Section(inlet,"Inlet"+suffix,from,false));
+            sections.Add(Section(outlet,"Outlet"+suffix,to,segment.Offset>0));
+            return lofts.Add(lofts.CreateLoftDefinition(sections,operation));
+        }
+        var body = Loft("OD",segment.Inlet.OD!.Value,segment.OutletOD,PartFeatureOperationEnum.kJoinOperation);
+        body.Name = segment.Offset>0 ? "Eccentric reducer" : "Concentric reducer";
+        var bore = Loft("ID",segment.Inlet.ID!.Value,segment.OutletID,PartFeatureOperationEnum.kCutOperation);
+        bore.Name = "Reducer bore";
+        return (PartFeature)bore;
+    }
+
+    private PartFeature BuildConstantSection(PartComponentDefinition def,Segment segment)
+    {
+        double od = segment.Inlet.OD!.Value, id = segment.Inlet.ID!.Value;
         var sketch = def.Sketches.Add(def.WorkPlanes[3],false);
         sketch.Name = segment.Prefix+" section";
         var origin = (SketchPoint)sketch.AddByProjectingEntity(def.WorkPoints[1]);
@@ -102,7 +164,7 @@ internal sealed class RouteBuilder
                 axis,segment.AngleRadians,PartFeatureExtentDirectionEnum.kPositiveExtentDirection,PartFeatureOperationEnum.kJoinOperation);
             ((AngleExtent)revolve.Extent).Angle.Name = "BendAngle";
             feature = (PartFeature)revolve;
-            feature.Name = "Pipe elbow";
+            feature.Name = "Elbow";
         }
         else
         {
@@ -110,17 +172,11 @@ internal sealed class RouteBuilder
             var definition = extrusions.CreateExtrudeDefinition(sketch.Profiles.AddForSolid(true),PartFeatureOperationEnum.kJoinOperation);
             definition.SetDistanceExtent(segment.Length,PartFeatureExtentDirectionEnum.kPositiveExtentDirection);
             var extrusion = extrusions.Add(definition);
-            ((DistanceExtent)extrusion.Extent).Distance.Name = "SpoolLength";
+            ((DistanceExtent)extrusion.Extent).Distance.Name = "StraightLength";
             feature = (PartFeature)extrusion;
-            feature.Name = "Straight spool";
+            feature.Name = "Straight";
         }
-        if (!part.Update2(false) || feature.HealthStatus != HealthStatusEnum.kUpToDateHealth ||
-            def.SurfaceBodies.Count != 1 || !def.SurfaceBodies[1].IsSolid)
-            throw new InvalidOperationException("The hollow part failed to regenerate.");
-        // A filled profile or two separate solids must never pass as a tube.
-        var expected = Math.PI*(od*od-id*id)*segment.Length/4;
-        if (Math.Abs(def.MassProperties.Volume-expected) > expected*1e-5)
-            throw new InvalidOperationException("The part volume does not match the selected section.");
+        return feature;
     }
 
     private Matrix Placement(Segment segment)
@@ -146,15 +202,16 @@ internal sealed class RouteBuilder
         {
             var part = def.Occurrences.Add(path,Placement(segment));
             var start = RimAt(part,port.Center,port.SelectedDiameter);
-            var insert = def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.IsElbow);
-            var turn = segment.IsElbow ? OrientElbow(def,source.ContainingOccurrence,part,segment) : null;
+            var insert = def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
+            var turn = segment.RequiresRoll ? OrientFitting(def,source.ContainingOccurrence,part,segment) : null;
             if (!assembly.Update2(false) || insert.HealthStatus != HealthStatusEnum.kUpToDateHealth ||
                 (turn != null && turn.HealthStatus != HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not solve the connection.");
             port.CheckedEdge();
             RimAt(part,port.Center,port.SelectedDiameter);
-            var outlet = Connection.Read(RimAt(part,segment.End,port.OD!.Value));
-            if (!outlet.CanCreate || Math.Abs(outlet.ID!.Value-port.ID!.Value)>Tolerance ||
+            var outlet = Connection.Read(RimAt(part,segment.End,segment.OutletOD));
+            if (!outlet.CanCreate || Math.Abs(outlet.OD!.Value-segment.OutletOD)>Tolerance ||
+                Math.Abs(outlet.ID!.Value-segment.OutletID)>Tolerance ||
                 (outlet.Direction-segment.OutletDirection).Length>Tolerance)
                 throw new InvalidOperationException("The new outlet does not match the preview.");
             tx.End();
@@ -168,10 +225,10 @@ internal sealed class RouteBuilder
     }
 
     // LockRotation aligns the circular seams and would discard the selected roll.
-    // Local Y is perpendicular to both outlet types. Measure the turn relative
-    // to that axis so later moves of the preceding part carry the elbow with it.
-    private static AngleConstraint OrientElbow(AssemblyComponentDefinition def, ComponentOccurrence previous,
-        ComponentOccurrence elbow, Segment segment)
+    // Use the upstream Y axis when perpendicular, or the least parallel origin
+    // axis for an arbitrary initial face. Keep the fitting relative to that part.
+    private static AngleConstraint OrientFitting(AssemblyComponentDefinition def, ComponentOccurrence previous,
+        ComponentOccurrence fitting, Segment segment)
     {
         WorkAxisProxy Axis(ComponentOccurrence occurrence,int index)
         {
@@ -180,9 +237,22 @@ internal sealed class RouteBuilder
             return (WorkAxisProxy)proxy;
         }
         var from = Axis(previous,2);
-        var to = Axis(elbow,1);
-        var normal = Axis(elbow,3);
+        var to = Axis(fitting,1);
+        var normal = Axis(fitting,3);
         var a = new XYZ(from.Line.Direction);
+        if (Math.Abs(a.Dot(segment.Inlet.Direction))>1e-7)
+        {
+            foreach (int index in new[] {1,3})
+            {
+                var candidate = Axis(previous,index);
+                var axis = new XYZ(candidate.Line.Direction);
+                if (Math.Abs(axis.Dot(segment.Inlet.Direction)) < Math.Abs(a.Dot(segment.Inlet.Direction)))
+                {
+                    from = candidate;
+                    a = axis;
+                }
+            }
+        }
         var b = segment.LocalX;
         double roll = Math.Atan2(segment.Inlet.Direction.Dot(a.Cross(b)),a.Dot(b));
         if (roll < -1e-9) roll += 2*Math.PI;

@@ -41,7 +41,25 @@ internal sealed class DirectionArrow
         graphics.UpdateOverlayGraphics(view);
     }
 
-    internal string Show(Connection port, View view,Segment? bend)
+    private void DrawReducer(Segment reducer)
+    {
+        var x = reducer.LocalX;
+        var y = reducer.Inlet.Direction.Cross(x);
+        var start = reducer.Inlet.Center;
+        var end = reducer.End;
+        double r = reducer.Inlet.OD!.Value/2;
+        XYZ Radial(int i) => x*Math.Cos(i*Math.PI/24)+y*Math.Sin(i*Math.PI/24);
+        for (int i=0;i<48;i++)
+        {
+            var a = Radial(i);
+            var b = Radial(i+1);
+            Line(end+a*(reducer.OutletOD/2),end+b*(reducer.OutletOD/2));
+            Line(end+a*(reducer.OutletID/2),end+b*(reducer.OutletID/2));
+            if (i%12==0) Line(start+a*r,end+a*(reducer.OutletOD/2));
+        }
+    }
+
+    internal string Show(Connection port, View view,Segment? preview)
     {
         values.Clear();
         var camera = view.Camera;
@@ -49,9 +67,10 @@ internal sealed class DirectionArrow
         var eye = new XYZ(camera.Eye);
         var target = new XYZ(camera.Target);
         var forward = (target-eye).Unit();
-        var origin = bend?.End ?? port.Center;
-        var axis = bend?.OutletDirection ?? port.Direction;
-        if (bend != null)
+        var origin = preview?.End ?? port.Center;
+        var axis = preview?.OutletDirection ?? port.Direction;
+        if (preview is { IsReducer: true }) DrawReducer(preview);
+        if (preview is { IsElbow: true } bend)
         {
             var last = port.Center;
             int steps = Math.Max(2,(int)Math.Ceiling(bend.AngleRadians*72/Math.PI));

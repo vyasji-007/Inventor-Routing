@@ -24,7 +24,8 @@ internal static class Program
         {
             app.SilentOperation=true;
             bool checkStartup=args.Contains("--startup");
-            bool ui=args.Contains("--ui") || checkStartup;
+            bool reducers=args.Contains("--reducers");
+            bool ui=args.Contains("--ui") || checkStartup || reducers;
             if(checkStartup) app.SilentOperation=false;
             if (ui) app.Visible=true;
             var doc=(AssemblyDocument)app.Documents.Add(DocumentTypeEnum.kAssemblyDocumentObject,
@@ -66,6 +67,34 @@ internal static class Program
                     var ambiguous = circles.First(t=>Near(t.port.SelectedDiameter,1)).port;
                     try {Segment.Straight(ambiguous,100);throw new Exception("Ambiguous edge accepted.");}
                     catch (InvalidOperationException) { }
+                    foreach(bool eccentric in new[] {false,true})
+                    {
+                        var start = Connection.Read(top.First(t=>Near(t.port.SelectedDiameter,eccentric ? 4.4 : 6.2)).edge);
+                        foreach(var invalid in new[]{(0,40,32),(100,62,50),(100,40,40),(100,40,41),(100,40,0)})
+                        {
+                            try {Segment.Reducer(start,invalid.Item1,invalid.Item2,invalid.Item3,eccentric,0);throw new Exception("Bad size accepted.");}
+                            catch (ArgumentException) { }
+                        }
+                        Console.WriteLine($"Testing reducer first, eccentric={eccentric}");
+                        Connection Add(Segment segment) => builder.Create(doc,segment,RouteBuilder.NextPath(folder,segment.Prefix));
+                        var small=Add(Segment.Reducer(start,100,40,32,eccentric,90));
+                        var target=new XYZ(25,eccentric ? 21.9 : 23,34);
+                        Check((small.Center-target).Length<1e-6 && Near(small.Direction.X,1) &&
+                            Near(small.OD!.Value,4) && Near(small.ID!.Value,3.2),"Wrong reducer exit.");
+                        var part=(PartComponentDefinition)doc.ComponentDefinition.Occurrences[2].Definition;
+                        Check(part.Features.LoftFeatures.Count==2 && Near((double)part.Parameters["ReducerLength"].Value,10),"Invalid reducer features.");
+                        Check(part.Sketches.Cast<PlanarSketch>().All(sk=>sk.ConstraintStatus==ConstraintStatusEnum.kFullyConstrainedConstraintStatus),
+                            "Reducer sketches must be fully constrained.");
+                        var run=Add(Segment.Straight(small,130));
+                        var branch=Add(Segment.Elbow(run,60,45,37));
+                        var large=Add(Segment.Reducer(branch,130,80,72,!eccentric,58));
+                        Check(Near(large.OD!.Value,8) && Near(large.ID!.Value,7.2) &&
+                            (large.Direction-branch.Direction).Length<1e-6,"Reversed reducer failed.");
+                        var end=Add(Segment.Straight(large,150));
+                        Check(Near(end.OD!.Value,8) && Near(end.ID!.Value,7.2),"Outlet size did not propagate.");
+                        for(int i=6;i>=2;i--) doc.ComponentDefinition.Occurrences[i].Delete();
+                        Console.WriteLine("PASS reducer, Straight, elbow, reversed reducer, Straight.");
+                    }
                     var angles = new[] {22.5,30,45,60,90,135,180,73.25};
                     var rims = top.Concat(bottom).ToArray();
                     foreach (double bad in new[] {0.0,-1,180.01,double.NaN,double.PositiveInfinity})
@@ -77,16 +106,16 @@ internal static class Program
                     {
                         var r=Connection.Read(rims[index%rims.Length].edge);
                         if(Near(r.SelectedDiameter,r.ID!.Value)) r.Flip();
-                        string output = RouteBuilder.NextPath(folder,"Spool");
+                        string output = RouteBuilder.NextPath(folder,"Straight");
                         Console.WriteLine($"Build OD {r.OD} ID {r.ID} from {r.SelectedDiameter}, flip {r.Flipped}");
                         var outlet = builder.Create(doc,Segment.Straight(r,241.75),output);
-                        var spool = doc.ComponentDefinition.Occurrences[2];
-                        var def = (PartComponentDefinition)spool.Definition;
+                        var straight = doc.ComponentDefinition.Occurrences[2];
+                        var def = (PartComponentDefinition)straight.Definition;
                         Check(def.Features.ExtrudeFeatures.Count==1 && def.Sketches.Count==1,"Native features missing.");
-                        Check(Near((double)def.Parameters["SpoolLength"].Value,24.175),"Wrong length.");
-                        Check(Near((double)def.Parameters["SpoolOD"].Value,r.OD!.Value) && Near((double)def.Parameters["SpoolID"].Value,r.ID.Value),"Wrong diameters.");
+                        Check(Near((double)def.Parameters["StraightLength"].Value,24.175),"Wrong length.");
+                        Check(Near((double)def.Parameters["StraightOD"].Value,r.OD!.Value) && Near((double)def.Parameters["StraightID"].Value,r.ID.Value),"Wrong diameters.");
                         var farEnd=r.Center+r.Direction*24.175;
-                        Check(spool.SurfaceBodies[1].Edges.Cast<Edge>().Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-farEnd).Length<1e-6)==2,"Wrong endpoint.");
+                        Check(straight.SurfaceBodies[1].Edges.Cast<Edge>().Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-farEnd).Length<1e-6)==2,"Wrong endpoint.");
                         Check(doc.ComponentDefinition.Constraints.Count==1,"Missing connection.");
                         Console.WriteLine($"PASS {output} {def.MassProperties.Volume} cm3");
                         int roll = index%4 * 90;
@@ -104,10 +133,10 @@ internal static class Program
                         Check(bend.Features.RevolveFeatures.Count==1 && Near((double)bend.Parameters["BendRadius"].Value,radius)
                             && Near((double)bend.Parameters["BendAngle"].Value,radians),"Wrong elbow.");
                         var another = builder.Create(doc,Segment.Elbow(exit,120,angles[angles.Length-1-index],37),RouteBuilder.NextPath(folder,"Elbow"));
-                        builder.Create(doc,Segment.Straight(another,120),RouteBuilder.NextPath(folder,"Spool"));
-                        Console.WriteLine($"PASS chain with {roll}° and 37° roll and terminal spool");
+                        builder.Create(doc,Segment.Straight(another,120),RouteBuilder.NextPath(folder,"Straight"));
+                        Console.WriteLine($"PASS chain with {roll}° and 37° roll and terminal Straight");
                         for(int i=5;i>=3;i--) doc.ComponentDefinition.Occurrences[i].Delete();
-                        spool.Delete();
+                        straight.Delete();
                         Check(doc.ComponentDefinition.Occurrences.Count==1,"Occurrence cleanup failed.");
                     }
                 }
@@ -143,7 +172,7 @@ internal static class Program
                     finally { System.IO.File.Delete(scratch); }
                 }
                 Check(plugin.Activated,"Routing did not load automatically.");
-                Check(plugin.Location.EndsWith("InventorRouting.Step4.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                Check(plugin.Location.EndsWith("InventorRouting.Step5.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
                 string folder = System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Session-"+Guid.NewGuid().ToString("N"))).FullName;
                 string file = Path.Combine(folder,"Test.iam");
                 Console.WriteLine("UI test "+folder);
@@ -185,22 +214,85 @@ internal static class Program
                 Press("Back");
                 Press("Flip direction");
                 Press("Confirm direction");
-                var field=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Spool length (mm)"));
+                void CleanTestFiles()
+                {
+                    foreach (string name in new[]{"Straight-001.ipt","Straight-002.ipt","Straight-003.ipt","Elbow-001.ipt","Reducer-001.ipt","Reducer-002.ipt"})
+                        System.IO.File.Delete(Path.Combine(folder,name));
+                    System.IO.File.Delete(file);
+                    var history = Path.Combine(folder,"OldVersions");
+                    if (System.IO.Directory.Exists(history))
+                    {
+                        System.IO.File.Delete(Path.Combine(history,"Test.0001.iam"));
+                        if(!System.IO.Directory.EnumerateFileSystemEntries(history).Any()) System.IO.Directory.Delete(history);
+                    }
+                    if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
+                }
+                if(reducers)
+                {
+                    const string axial = "Axial length (mm)", od = "Outlet OD (mm)", id = "Outlet ID (mm)";
+                    Press("Reducer");
+                    Press("Eccentric");
+                    SetSize(axial,"100");
+                    SetSize(od,"40");
+                    SetSize(id,"41");
+                    var create=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Create reducer"));
+                    Check(!create.Current.IsEnabled && !doc.Dirty,"Invalid reducer accepted.");
+                    SetSize(id,"32");
+                    Press("+90°");
+                    Check(Text().Contains("11 mm"),"Incorrect preview offset.");
+                    Press("Create reducer");
+                    CheckContinue(2);
+                    Check(Text().Contains("40 mm") && Text().Contains("32 mm"),"Inlet measurements did not update.");
+                    Press("Reducer");
+                    Press("Concentric");
+                    SetSize(axial,"120");
+                    SetSize(od,"54");
+                    SetSize(id,"45");
+                    Press("Create reducer");
+                    CheckContinue(3);
+                    Check(Text().Contains("54 mm") && Text().Contains("45 mm"),"Second outlet mismatch.");
+                    Press("Straight");
+                    SetSize("Straight length (mm)","150");
+                    Press("Create Straight");
+                    CheckContinue(4);
+                    Press("Finish");
+                    doc.Save();
+                    doc.Close(true);
+                    var saved=(AssemblyDocument)app.Documents.Open(file,false);
+                    var items=saved.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().ToArray();
+                    var first=(PartComponentDefinition)items.Single(o=>o.Name.StartsWith("Reducer-001")).Definition;
+                    var last=items.Single(o=>o.Name.StartsWith("Straight-001"));
+                    bool AtTip(double x,double y) => last.SurfaceBodies[1].Edges.Cast<Edge>().Count(e=>
+                        e.Geometry is Circle c && (new XYZ(c.Center)-new XYZ(x,y,34)).Length<1e-6 &&
+                        Near(Connection.Read(e).OD!.Value,5.4) && Near(Connection.Read(e).ID!.Value,4.5))==2;
+                    Check(saved.Update2(false) && AtTip(52,21.9),"Wrong terminal position after reopen.");
+                    first.Parameters["ReducerLength"].Value=12;
+                    Check(saved.Update2(false) && AtTip(54,21.9),"Reducer length change did not propagate.");
+                    first.Parameters["OutletOD"].Value=4.2;
+                    Check(saved.Update2(false) && Near((double)first.Parameters["ReducerOffset"].Value,1) &&
+                        AtTip(54,22),"Offset did not follow diameter edit.");
+                    saved.Close(true);
+                    CleanTestFiles();
+                    Console.WriteLine("PASS first eccentric, concentric continuation, renamed Straight, reopen and reducer parameter edits.");
+                    return 0;
+                }
+                Press("Straight");
+                var field=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Straight length (mm)"));
                 var value=(ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern);
                 value.SetValue("0");
-                Press("Create spool");
+                Press("Create Straight");
                 Check(Text().Contains("Enter mm > 0") && !doc.Dirty,"Invalid length accepted.");
                 value.SetValue("241.75");
-                Press("Create spool");
-                for(int i=0;i<70 && !System.IO.File.Exists(Path.Combine(folder,"Spool-001.ipt"));i++) Thread.Sleep(200);
+                Press("Create Straight");
+                for(int i=0;i<70 && !System.IO.File.Exists(Path.Combine(folder,"Straight-001.ipt"));i++) Thread.Sleep(200);
                 Console.WriteLine(app.StatusBarText);
                 Check(doc.Dirty && doc.ComponentDefinition.Occurrences.Count==2,"Missing occurrence.");
                 Check(doc.ComponentDefinition.Constraints.Count==1,"Insert missing.");
                 void CheckContinue(int count)
                 {
                     Console.WriteLine("Current command "+app.CommandManager.ActiveCommand+" "+Text());
-                    Check(app.CommandManager.ActiveCommand=="Routing.Start" && Text().Contains("Add spool") &&
-                        Text().Contains("Add elbow") && doc.ComponentDefinition.Occurrences.Count==count,"Continuation failed.");
+                    Check(app.CommandManager.ActiveCommand=="Routing.Start" && Text().Contains("Straight") &&
+                        Text().Contains("Elbow") && Text().Contains("Reducer") && doc.ComponentDefinition.Occurrences.Count==count,"Continuation failed.");
                 }
                 void SetSize(string name,string input)
                 {
@@ -216,11 +308,11 @@ internal static class Program
                 const string angleBox = "Bend angle (degrees)";
                 const string radiusBox = "Centerline radius (mm)";
                 CheckContinue(2);
-                Press("Add spool");
-                SetSize("Spool length (mm)","100");
-                Press("Create spool");
+                Press("Straight");
+                SetSize("Straight length (mm)","100");
+                Press("Create Straight");
                 CheckContinue(3);
-                Press("Add elbow");
+                Press("Elbow");
                 Check(Near(Input(angleBox),90) && Near(Input(radiusBox),93),"Unexpected defaults.");
                 foreach(double degrees in new[] {22.5,30,45,60,90,135,180})
                 {
@@ -242,16 +334,16 @@ internal static class Program
                 Check(Text().Contains("Radius must be") && doc.ComponentDefinition.Occurrences.Count==3,"Invalid radius accepted.");
                 Press("Back");
                 CheckContinue(3);
-                Press("Add elbow");
+                Press("Elbow");
                 Check(Near(Input(angleBox),90) && Near(Input(radiusBox),93),"Back did not discard preview.");
                 SetSize(angleBox,"73,25");
                 SetSize(radiusBox,"100");
                 Press("+90°");
                 Press("Create elbow");
                 CheckContinue(4);
-                Press("Add spool");
-                SetSize("Spool length (mm)","150");
-                Press("Create spool");
+                Press("Straight");
+                SetSize("Straight length (mm)","150");
+                Press("Create Straight");
                 CheckContinue(5);
                 Press("Finish");
                 Check(app.CommandManager.ActiveCommand!="Routing.Start","Command still running.");
@@ -260,8 +352,8 @@ internal static class Program
                 doc.Close(true);
                 var reopened=(AssemblyDocument)app.Documents.Open(file,false);
                 Check(reopened.Update2(false),"Reopen failed.");
-                var added=reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Spool-001"));
-                var terminal = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Spool-003"));
+                var added=reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Straight-001"));
+                var terminal = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Straight-003"));
                 var bendPart = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Elbow-001"));
                 bool EndOfRun(XYZ expected) => terminal.SurfaceBodies[1].Edges.Cast<Edge>()
                     .Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-expected).Length<1e-6 && Near(Connection.Read(e).Direction.Y,-1))==2;
@@ -275,12 +367,12 @@ internal static class Program
                 Check(reopened.Update2(false) && EndOfRun(new XYZ(59.175,-2,34)),"Bend angle edit failed.");
                 var pd=(PartComponentDefinition)added.Definition;
                 Check(pd.Features.ExtrudeFeatures.Count==1 && pd.Sketches.Count==1,"Native features missing.");
-                Check(Near((double)pd.Parameters["SpoolLength"].Value,24.175),"Saved length.");
+                Check(Near((double)pd.Parameters["StraightLength"].Value,24.175),"Saved length.");
                 var end=top.First().port.Center+top.First().port.Direction*24.175;
                 bool AtEnd(XYZ expected) => added.SurfaceBodies[1].Edges.Cast<Edge>()
                     .Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-expected).Length<1e-6)==2;
                 Check(AtEnd(end),"Unexpected placement after reopen.");
-                pd.Parameters["SpoolLength"].Value=30.0;
+                pd.Parameters["StraightLength"].Value=30.0;
                 Check(reopened.Update2(false) && AtEnd(new XYZ(45,23,34)),"Failed parametric update.");
                 Check(EndOfRun(new XYZ(65,-2,34)),"Downstream run did not follow edit.");
                 elbowDef.Parameters["BendRadius"].Value=12.0;
@@ -289,25 +381,16 @@ internal static class Program
                     (new XYZ(c.Center)-new XYZ(45,23,34)).Length<1e-6);
                 var next = Connection.Read(outlet);
                 Check(next.CanCreate && Near(next.OD!.Value,6.2) && Near(next.ID!.Value,4.4) &&
-                    Near(next.Direction.X,1),"Spool outlet is not reusable.");
-                Check(Path.GetFileName(RouteBuilder.NextPath(folder,"Spool"))=="Spool-004.ipt","Duplicate filename.");
-                pd.Parameters["SpoolOD"].Value=6.4;
-                pd.Parameters["SpoolID"].Value=4.6;
+                    Near(next.Direction.X,1),"Straight outlet is not reusable.");
+                Check(Path.GetFileName(RouteBuilder.NextPath(folder,"Straight"))=="Straight-004.ipt","Duplicate filename.");
+                pd.Parameters["StraightOD"].Value=6.4;
+                pd.Parameters["StraightID"].Value=4.6;
                 Check(reopened.Update2(false) && AtEnd(new XYZ(45,23,34)),"Diameter edit failed.");
                 double volume = Math.PI*(6.4*6.4-4.6*4.6)*30/4;
                 Check(Near(pd.MassProperties.Volume,volume),"Updated volume mismatch.");
                 Console.WriteLine("PASS all angle and radius buttons, invalid input, Back, 73.25° run, Finish, reopen, angle/radius/length edits, OD/ID and reusable outlet.");
                 reopened.Close(true);
-                foreach (string name in new[]{"Spool-001.ipt","Spool-002.ipt","Spool-003.ipt","Elbow-001.ipt"})
-                    System.IO.File.Delete(Path.Combine(folder,name));
-                System.IO.File.Delete(file);
-                var history = Path.Combine(folder,"OldVersions");
-                if (System.IO.Directory.Exists(history))
-                {
-                    System.IO.File.Delete(Path.Combine(history,"Test.0001.iam"));
-                    if(!System.IO.Directory.EnumerateFileSystemEntries(history).Any()) System.IO.Directory.Delete(history);
-                }
-                if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
+                CleanTestFiles();
                 return 0;
             }
             doc.Close(true);

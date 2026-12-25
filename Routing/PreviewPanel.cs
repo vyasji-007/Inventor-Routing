@@ -7,12 +7,16 @@ namespace Routing;
 
 internal sealed class PreviewPanel : Form
 {
-    private enum Step { Start, Next, Straight, Bend }
+    private enum Step { Start, Next, Straight, Bend, Reducer }
     private readonly Label outer, inner, message, dimension, rollLabel;
     private static readonly double[] PresetAngles = {22.5,30,45,60,90,135,180};
     private readonly Button[] angleButtons = new Button[PresetAngles.Length];
     private readonly Button shortRadius,longRadius;
     private readonly Label angleLabel;
+    private readonly Label outletODLabel, outletIDLabel, reducerNote;
+    private readonly TextBox outletOD, outletID;
+    private readonly Button reducer, concentric, eccentric;
+    private bool isEccentric;
     private readonly TextBox size,angle;
     private readonly NumericUpDown roll;
     private readonly Button secondary, primary, finish, rotate;
@@ -72,6 +76,21 @@ internal sealed class PreviewPanel : Form
             Width=110,Minimum=-360,Maximum=360,Increment=15,DecimalPlaces=2};
         Controls.Add(size);
         Controls.Add(roll);
+        reducer = ActionButton("Reducer",(_,_)=>ShowStep(Step.Reducer));
+        concentric = ActionButton("Concentric",(_,_)=>SelectReducer(false));
+        eccentric = ActionButton("Eccentric",(_,_)=>SelectReducer(true));
+        concentric.SetBounds(16,68,160,32);
+        eccentric.SetBounds(184,68,160,32);
+        outletODLabel = Caption("Outlet OD (mm)",16,148,177,26);
+        outletIDLabel = Caption("Outlet ID (mm)",16,184,177,26);
+        outletOD = new TextBox {AccessibleName="Outlet OD (mm)",Location=new Point(198,145),Width=146,MaxLength=16};
+        outletID = new TextBox {AccessibleName="Outlet ID (mm)",Location=new Point(198,181),Width=146,MaxLength=16};
+        Controls.Add(outletOD);
+        Controls.Add(outletID);
+        reducerNote = Caption("",16,266,328,37);
+        reducerNote.Font = new Font(Font.FontFamily,9);
+        outletOD.TextChanged += (_,_)=>UpdateReducer();
+        outletID.TextChanged += (_,_)=>UpdateReducer();
         rotate = ActionButton("+90°",(_,_)=>roll.Value=(roll.Value+90)%360);
         primary = ActionButton("",(_,_)=>Advance());
         primary.BackColor = Accent;
@@ -79,13 +98,13 @@ internal sealed class PreviewPanel : Form
         primary.FlatStyle = FlatStyle.Flat;
         secondary = ActionButton("",(_,_)=>{
             if (step==Step.Start) FlipRequested?.Invoke();
-            else if (step==Step.Next) ShowStep(Step.Bend);
-            else ShowStep(Continuing ? Step.Next : Step.Start);
+            else if (step==Step.Next) ShowStep(Continuing ? Step.Bend : Step.Start);
+            else ShowStep(Step.Next);
         });
         finish = ActionButton("Finish",(_,_)=>Close());
         angle.TextChanged += (_,_)=>UpdateBend();
-        size.TextChanged += (_,_)=>UpdateBend();
-        roll.ValueChanged += (_,_)=>UpdateBend();
+        size.TextChanged += (_,_)=>UpdatePreview();
+        roll.ValueChanged += (_,_)=>UpdatePreview();
         AcceptButton = primary;
         KeyDown += (_,e)=> { if (e.KeyCode==Keys.Escape) { e.SuppressKeyPress=true; Close(); } };
         ResetPreview("Select a circular edge on a flat, hollow end.");
@@ -112,35 +131,53 @@ internal sealed class PreviewPanel : Form
         step = next;
         Preview = null;
         bool choice = step==Step.Next, bend = step==Step.Bend, straight = step==Step.Straight;
+        bool reducing = step==Step.Reducer;
         int ScalePx(int n) => (int)Math.Round(n*DeviceDpi/96.0);
-        int row = ScalePx(bend ? 273 : 116);
-        ClientSize = new Size(ScalePx(360),row+ScalePx(52));
+        int row = ScalePx(reducing ? 305 : bend ? 273 : 116);
+        ClientSize = new Size(ScalePx(360),row+ScalePx(choice && Continuing ? 96 : 52));
         if (Visible)
         {
             var area = Screen.FromControl(this).WorkingArea;
             Top = Math.Max(area.Top,Math.Min(Top,area.Bottom-Height));
         }
-        primary.SetBounds(ScalePx(choice?228:155),row,ScalePx(choice?116:189),ScalePx(37));
-        secondary.SetBounds(ScalePx(choice?104:16),row,ScalePx(choice?116:130),ScalePx(37));
-        finish.SetBounds(ScalePx(16),row,ScalePx(80),ScalePx(37));
+        primary.SetBounds(ScalePx(choice?16:155),row,ScalePx(choice?106:189),ScalePx(37));
+        secondary.SetBounds(ScalePx(choice?127:16),row,ScalePx(choice?106:130),ScalePx(37));
+        reducer.SetBounds(ScalePx(238),row,ScalePx(106),ScalePx(37));
+        finish.SetBounds(ScalePx(16),row+ScalePx(44),ScalePx(328),ScalePx(37));
         rotate.SetBounds(ScalePx(235),ScalePx(229),ScalePx(109),ScalePx(32));
-        finish.Visible = choice;
+        finish.Visible = choice && Continuing;
+        reducer.Visible = choice;
+        concentric.Visible = eccentric.Visible = reducing;
+        outletODLabel.Visible = outletIDLabel.Visible = outletOD.Visible = outletID.Visible = reducing;
+        reducerNote.Visible = reducing;
         angleLabel.Visible = angle.Visible = shortRadius.Visible = longRadius.Visible = bend;
         foreach (var button in angleButtons) button.Visible = bend;
-        dimension.Top = ScalePx(bend ? 155 : 76);
-        size.Top = ScalePx(bend ? 152 : 73);
-        rollLabel.Visible = roll.Visible = rotate.Visible = bend;
-        dimension.Visible = size.Visible = straight || bend;
-        message.Visible = !straight && !bend;
-        Text = "Routing — "+(choice ? "Free end" : bend ? "Elbow" : straight ? "Straight spool" : "Start point");
-        primary.Text = choice ? "Add spool" : bend ? "Create elbow" : straight ? "Create spool" : "Confirm direction";
-        secondary.Text = choice ? "Add elbow" : step==Step.Start ? "Flip direction" : "Back";
+        dimension.Top = ScalePx(reducing ? 112 : bend ? 155 : 76);
+        size.Top = ScalePx(reducing ? 109 : bend ? 152 : 73);
+        rollLabel.Visible = roll.Visible = rotate.Visible = bend || reducing;
+        dimension.Visible = size.Visible = straight || bend || reducing;
+        message.Visible = step==Step.Start || choice;
+        Text = "Routing — "+(choice ? (Continuing ? "Free end" : "First component") :
+            reducing ? "Reducer" : bend ? "Elbow" : straight ? "Straight" : "Start point");
+        primary.Text = choice ? "Straight" : reducing ? "Create reducer" :
+            bend ? "Create elbow" : straight ? "Create Straight" : "Confirm direction";
+        secondary.Text = choice && Continuing ? "Elbow" : step==Step.Start ? "Flip direction" : "Back";
         primary.Enabled = port?.CanCreate == true;
         secondary.Enabled = port!=null;
         dimension.ForeColor = Ink;
-        dimension.Text = bend ? "Centerline radius (mm)" : "Length (mm)";
-        size.AccessibleName = bend ? "Centerline radius (mm)" : "Spool length (mm)";
-        if (bend || straight)
+        dimension.Text = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Length (mm)";
+        size.AccessibleName = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Straight length (mm)";
+        roll.Enabled = rotate.Enabled = true;
+        if (reducing)
+        {
+            isEccentric = false;
+            size.Clear();
+            outletOD.Clear();
+            outletID.Clear();
+            roll.Value = 0;
+            size.Focus();
+        }
+        else if (bend || straight)
         {
             size.Text = bend ? lastRadius : lastLength;
             if (bend)
@@ -155,8 +192,40 @@ internal sealed class PreviewPanel : Form
         }
         else primary.Focus();
         updating = false;
-        if (bend) UpdateBend();
+        if (reducing) SelectReducer(false);
+        else if (bend) UpdateBend();
         else if (port!=null) PreviewChanged?.Invoke();
+    }
+
+    private void UpdatePreview()
+    {
+        if (step==Step.Reducer) UpdateReducer();
+        else UpdateBend();
+    }
+
+    private void SelectReducer(bool offset)
+    {
+        isEccentric = offset;
+        Highlight(concentric,!offset);
+        Highlight(eccentric,offset);
+        roll.Enabled = rotate.Enabled = offset;
+        UpdateReducer();
+    }
+
+    private void UpdateReducer()
+    {
+        if (updating || step!=Step.Reducer || port==null) return;
+        ReadPositive(size,out double length);
+        ReadPositive(outletOD,out double od);
+        ReadPositive(outletID,out double id);
+        var error = Segment.ReducerError(port,length,od,id);
+        primary.Enabled = error==null;
+        Preview = error==null ? Segment.Reducer(port,length,od,id,isEccentric,(double)roll.Value) : null;
+        bool incomplete = size.TextLength==0 || outletOD.TextLength==0 || outletID.TextLength==0;
+        reducerNote.ForeColor = error==null ? Accent : incomplete ? Ink : Color.Firebrick;
+        reducerNote.Text = incomplete ? "Enter axial length and both outlet diameters." :
+            error ?? (isEccentric ? "Outlet offset  "+Mm(Preview!.Offset)+"   •   Roll sets direction" : "Inlet and outlet share the same axis.");
+        PreviewChanged?.Invoke();
     }
 
     private void SetRadius(double factor)
@@ -197,7 +266,13 @@ internal sealed class PreviewPanel : Form
     private void Advance()
     {
         if (port==null || !port.CanCreate) return;
-        if (step==Step.Start || step==Step.Next) { ShowStep(Step.Straight); return; }
+        if (step==Step.Start) { ShowStep(Step.Next); return; }
+        if (step==Step.Next) { ShowStep(Step.Straight); return; }
+        if (step==Step.Reducer)
+        {
+            if (Preview!=null) CreateRequested?.Invoke(Preview);
+            return;
+        }
         if (step==Step.Bend)
         {
             if (Preview==null) return;
@@ -233,6 +308,8 @@ internal sealed class PreviewPanel : Form
 
     internal void Display(Connection connection,bool continuing)
     {
+        if (port?.OD is double previous && connection.OD is double current && Math.Abs(previous-current)>1e-5)
+            lastRadius = "";
         port = connection;
         Continuing = continuing;
         outer.Text = Mm(port.OD);
@@ -244,6 +321,7 @@ internal sealed class PreviewPanel : Form
     {
         if (port==null) return;
         message.Text = !port.CanCreate ? "Select an end with two concentric circular edges." :
+            step==Step.Next && !Continuing ? "Choose Straight or Reducer to start the route." :
             port.Flipped ? "Flipped. Check clearance before placing." :
             legend.Length>0 ? legend : Continuing ? "Continue from the free end or finish the route." : "Check the arrow, then confirm.";
     }

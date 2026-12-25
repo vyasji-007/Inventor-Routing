@@ -9,11 +9,16 @@ internal sealed class Segment
     internal double Size { get; }
     internal double AngleRadians { get; }
     internal bool IsElbow => AngleRadians > 0;
+    internal bool IsReducer { get; }
+    internal double OutletOD { get; }
+    internal double OutletID { get; }
+    internal double Offset { get; }
+    internal bool RequiresRoll => IsElbow || Offset > 0;
     internal XYZ LocalX { get; }
     internal XYZ OutletDirection => Inlet.Direction*Math.Cos(AngleRadians) + LocalX*Math.Sin(AngleRadians);
-    internal XYZ End => IsElbow ? ArcPoint(AngleRadians) : Inlet.Center + Inlet.Direction*Size;
+    internal XYZ End => IsElbow ? ArcPoint(AngleRadians) : Inlet.Center + Inlet.Direction*Size + LocalX*Offset;
     internal double Length => IsElbow ? Size*AngleRadians : Size;
-    internal string Prefix => IsElbow ? "Elbow" : "Spool";
+    internal string Prefix => IsElbow ? "Elbow" : IsReducer ? "Reducer" : "Straight";
 
     internal static Segment Straight(Connection inlet,double lengthMm) => new(inlet,lengthMm,0,0);
     internal static Segment Elbow(Connection inlet,double radiusMm,double angleDegrees,double rollDegrees)
@@ -25,12 +30,33 @@ internal sealed class Segment
         return new Segment(inlet,radiusMm,angleDegrees*Math.PI/180,rollDegrees);
     }
 
-    private Segment(Connection inlet,double mm,double angleRadians,double roll)
+    internal static string? ReducerError(Connection inlet,double lengthMm,double odMm,double idMm)
+    {
+        if (!(lengthMm>0) || double.IsInfinity(lengthMm)) return "Enter a positive length.";
+        if (!(odMm>0) || double.IsInfinity(odMm)) return "Enter a positive outlet OD.";
+        if (Math.Abs(odMm/10-inlet.OD!.Value)<=1e-5) return "Choose a different outlet OD.";
+        if (!(idMm>0 && (odMm-idMm)/10>1e-5)) return "Outlet ID must be positive and smaller than OD.";
+        return null;
+    }
+
+    internal static Segment Reducer(Connection inlet,double lengthMm,double odMm,double idMm,bool eccentric,double roll)
+    {
+        var error = ReducerError(inlet,lengthMm,odMm,idMm);
+        if (error!=null) throw new ArgumentException(error);
+        return new Segment(inlet,lengthMm,0,eccentric ? roll : 0,odMm/10,idMm/10,eccentric);
+    }
+
+    private Segment(Connection inlet,double mm,double angleRadians,double roll,
+        double? outletOD=null,double? outletID=null,bool eccentric=false)
     {
         if (!inlet.CanCreate) throw new InvalidOperationException("Select a flat annular end.");
         if (!(mm/10 > 0) || double.IsInfinity(mm)) throw new ArgumentOutOfRangeException(nameof(mm));
         if (double.IsNaN(roll) || double.IsInfinity(roll)) throw new ArgumentOutOfRangeException(nameof(roll));
         Inlet = inlet;
+        IsReducer = outletOD.HasValue;
+        OutletOD = outletOD ?? inlet.OD!.Value;
+        OutletID = outletID ?? inlet.ID!.Value;
+        Offset = eccentric ? Math.Abs(inlet.OD!.Value-OutletOD)/2 : 0;
         AngleRadians = angleRadians;
         Size = mm/10;
         var z = inlet.Direction;

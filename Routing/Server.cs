@@ -31,7 +31,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
         app = site.Application;
         command = app.CommandManager.ControlDefinitions.AddButtonDefinition(
             "Route Start","Routing.Start",CommandTypesEnum.kShapeEditCmdType,Client,
-            "Route connected straight spools and adjustable elbows from a circular edge.");
+            "Start with Straight or Reducer and continue from each free end.");
         command.OnExecute += Start;
         ribbonEvents = app.UserInterfaceManager.UserInterfaceEvents;
         ribbonEvents.OnResetRibbonInterface += BuildRibbon;
@@ -99,8 +99,8 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             selection.OnSelect += Selected;
         }
         interaction.StatusBarText = continuing ?
-            "Add a spool or elbow. Finish or Esc ends routing and keeps placed parts." :
-            "Select a circular edge, confirm the arrow and enter the length. Esc to close.";
+            "Choose Straight, Elbow or Reducer. Finish or Esc keeps placed parts." :
+            "Select a circular edge and confirm the arrow. Esc to close.";
         interaction.Start();
     }
 
@@ -161,8 +161,8 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             else
             {
                 using var picker = new Forms.SaveFileDialog {
-                    Title="Save first spool", Filter="Inventor part (*.ipt)|*.ipt",
-                    DefaultExt="ipt", FileName="Spool-001.ipt", RestoreDirectory=true
+                    Title="Save first "+segment.Prefix, Filter="Inventor part (*.ipt)|*.ipt",
+                    DefaultExt="ipt", FileName=segment.Prefix+"-001.ipt", RestoreDirectory=true
                 };
                 if (picker.ShowDialog(panel) != Forms.DialogResult.OK) return;
                 path = picker.FileName;
