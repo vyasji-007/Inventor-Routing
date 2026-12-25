@@ -98,9 +98,11 @@ internal sealed class RouteBuilder
             distance.Parameter.Value = radius;
             sketch.DimensionConstraints.AddTwoPointDistance(axis.StartSketchPoint,axis.EndSketchPoint,
                 DimensionOrientationEnum.kVerticalDim,tg.CreatePoint2d(radius+od/2,od/2)).Parameter.Expression = "ElbowOD";
-            feature = (PartFeature)def.Features.RevolveFeatures.AddByAngle(sketch.Profiles.AddForSolid(true),
-                axis,Math.PI/2,PartFeatureExtentDirectionEnum.kPositiveExtentDirection,PartFeatureOperationEnum.kJoinOperation);
-            feature.Name = "90° elbow";
+            var revolve = def.Features.RevolveFeatures.AddByAngle(sketch.Profiles.AddForSolid(true),
+                axis,segment.AngleRadians,PartFeatureExtentDirectionEnum.kPositiveExtentDirection,PartFeatureOperationEnum.kJoinOperation);
+            ((AngleExtent)revolve.Extent).Angle.Name = "BendAngle";
+            feature = (PartFeature)revolve;
+            feature.Name = "Pipe elbow";
         }
         else
         {

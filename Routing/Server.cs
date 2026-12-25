@@ -31,7 +31,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
         app = site.Application;
         command = app.CommandManager.ControlDefinitions.AddButtonDefinition(
             "Route Start","Routing.Start",CommandTypesEnum.kShapeEditCmdType,Client,
-            "Route connected straight spools and 90° elbows from a circular edge.");
+            "Route connected straight spools and adjustable elbows from a circular edge.");
         command.OnExecute += Start;
         ribbonEvents = app.UserInterfaceManager.UserInterfaceEvents;
         ribbonEvents.OnResetRibbonInterface += BuildRibbon;
@@ -99,7 +99,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             selection.OnSelect += Selected;
         }
         interaction.StatusBarText = continuing ?
-            "Add a spool or 90° elbow. Finish or Esc ends routing and keeps placed parts." :
+            "Add a spool or elbow. Finish or Esc ends routing and keeps placed parts." :
             "Select a circular edge, confirm the arrow and enter the length. Esc to close.";
         interaction.Start();
     }

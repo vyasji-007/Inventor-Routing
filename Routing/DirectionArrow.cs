@@ -54,9 +54,10 @@ internal sealed class DirectionArrow
         if (bend != null)
         {
             var last = port.Center;
-            for (int i=1;i<=36;i++)
+            int steps = Math.Max(2,(int)Math.Ceiling(bend.AngleRadians*72/Math.PI));
+            for (int i=1;i<=steps;i++)
             {
-                var next = bend.ArcPoint(i*Math.PI/72);
+                var next = bend.ArcPoint(bend.AngleRadians*i/steps);
                 Line(last,next);
                 last = next;
             }

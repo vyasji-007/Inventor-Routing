@@ -2,8 +2,8 @@
   <ClassId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClassId>
   <ClientId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClientId>
   <DisplayName>Routing</DisplayName>
-  <Description>Case 2.0 Step 3 — Route connected straight spools and 90° elbows from a circular edge.</Description>
-  <Assembly>InventorRouting.Step3.dll</Assembly>
+  <Description>Case 2.0 Step 4 — Route spools and elbows with adjustable angle, radius and roll.</Description>
+  <Assembly>InventorRouting.Step4.dll</Assembly>
   <LoadAutomatically>1</LoadAutomatically>
   <LoadBehavior>0</LoadBehavior>
   <UserUnloadable>1</UserUnloadable>

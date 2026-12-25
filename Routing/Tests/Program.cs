@@ -66,10 +66,16 @@ internal static class Program
                     var ambiguous = circles.First(t=>Near(t.port.SelectedDiameter,1)).port;
                     try {Segment.Straight(ambiguous,100);throw new Exception("Ambiguous edge accepted.");}
                     catch (InvalidOperationException) { }
-                    int quarterTurns = 0;
-                    foreach(var item in top.Concat(bottom))
+                    var angles = new[] {22.5,30,45,60,90,135,180,73.25};
+                    var rims = top.Concat(bottom).ToArray();
+                    foreach (double bad in new[] {0.0,-1,180.01,double.NaN,double.PositiveInfinity})
                     {
-                        var r=item.port;
+                        try {Segment.Elbow(rims[0].port,100,bad,0);throw new Exception("Invalid angle accepted.");}
+                        catch (ArgumentOutOfRangeException) { }
+                    }
+                    for (int index=0;index<angles.Length;index++)
+                    {
+                        var r=Connection.Read(rims[index%rims.Length].edge);
                         if(Near(r.SelectedDiameter,r.ID!.Value)) r.Flip();
                         string output = RouteBuilder.NextPath(folder,"Spool");
                         Console.WriteLine($"Build OD {r.OD} ID {r.ID} from {r.SelectedDiameter}, flip {r.Flipped}");
@@ -83,14 +89,21 @@ internal static class Program
                         Check(spool.SurfaceBodies[1].Edges.Cast<Edge>().Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-farEnd).Length<1e-6)==2,"Wrong endpoint.");
                         Check(doc.ComponentDefinition.Constraints.Count==1,"Missing connection.");
                         Console.WriteLine($"PASS {output} {def.MassProperties.Volume} cm3");
-                        int roll = quarterTurns++ * 90;
-                        var elbow = Segment.Elbow(outlet,100,roll);
+                        int roll = index%4 * 90;
+                        double angle = angles[index], radians = angle*Math.PI/180;
+                        double radius = index==7 ? 10.125 : r.OD.Value * (index%2==0 ? 1 : 1.5);
+                        Console.WriteLine($"Testing {angle}° R{radius*10} mm at {roll}° roll");
+                        var elbow = Segment.Elbow(outlet,radius*10,angle,roll);
                         var exit = builder.Create(doc,elbow,RouteBuilder.NextPath(folder,"Elbow"));
-                        Check(Near(exit.Direction.Y,-r.Direction.X*Math.Sin(roll*Math.PI/180)) &&
-                            Near(exit.Direction.Z,Math.Cos(roll*Math.PI/180)),"Unexpected turn.");
+                        var turn = new XYZ(0,-r.Direction.X*Math.Sin(roll*Math.PI/180),Math.Cos(roll*Math.PI/180));
+                        var expected = farEnd + r.Direction*(radius*Math.Sin(radians)) + turn*(radius*(1-Math.Cos(radians)));
+                        Check((exit.Center-expected).Length<1e-6 && Near(r.Direction.Dot(exit.Direction),Math.Cos(radians)) &&
+                            Near(turn.Dot(exit.Direction),Math.Sin(radians)),"Unexpected elbow outlet.");
+                        Check(Near(exit.OD!.Value,r.OD.Value) && Near(exit.ID!.Value,r.ID.Value),"Outlet diameters changed.");
                         var bend = (PartComponentDefinition)doc.ComponentDefinition.Occurrences[3].Definition;
-                        Check(bend.Features.RevolveFeatures.Count==1 && Near((double)bend.Parameters["BendRadius"].Value,10),"Wrong elbow.");
-                        var another = builder.Create(doc,Segment.Elbow(exit,120,37),RouteBuilder.NextPath(folder,"Elbow"));
+                        Check(bend.Features.RevolveFeatures.Count==1 && Near((double)bend.Parameters["BendRadius"].Value,radius)
+                            && Near((double)bend.Parameters["BendAngle"].Value,radians),"Wrong elbow.");
+                        var another = builder.Create(doc,Segment.Elbow(exit,120,angles[angles.Length-1-index],37),RouteBuilder.NextPath(folder,"Elbow"));
                         builder.Create(doc,Segment.Straight(another,120),RouteBuilder.NextPath(folder,"Spool"));
                         Console.WriteLine($"PASS chain with {roll}° and 37° roll and terminal spool");
                         for(int i=5;i>=3;i--) doc.ComponentDefinition.Occurrences[i].Delete();
@@ -130,8 +143,8 @@ internal static class Program
                     finally { System.IO.File.Delete(scratch); }
                 }
                 Check(plugin.Activated,"Routing did not load automatically.");
-                Check(plugin.Location.EndsWith("InventorRouting.Step3.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
-                string folder = System.IO.Directory.CreateDirectory(Path.GetFullPath(Path.Combine("Routing","Tests","bin","Session-"+Guid.NewGuid().ToString("N")))).FullName;
+                Check(plugin.Location.EndsWith("InventorRouting.Step4.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                string folder = System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Session-"+Guid.NewGuid().ToString("N"))).FullName;
                 string file = Path.Combine(folder,"Test.iam");
                 Console.WriteLine("UI test "+folder);
                 doc.SaveAs(file,false);
@@ -187,25 +200,52 @@ internal static class Program
                 {
                     Console.WriteLine("Current command "+app.CommandManager.ActiveCommand+" "+Text());
                     Check(app.CommandManager.ActiveCommand=="Routing.Start" && Text().Contains("Add spool") &&
-                        Text().Contains("90° elbow") && doc.ComponentDefinition.Occurrences.Count==count,"Continuation failed.");
+                        Text().Contains("Add elbow") && doc.ComponentDefinition.Occurrences.Count==count,"Continuation failed.");
                 }
                 void SetSize(string name,string input)
                 {
                     var box=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,name));
                     ((ValuePattern)box.GetCurrentPattern(ValuePattern.Pattern)).SetValue(input);
                 }
+                double Input(string name)
+                {
+                    var box=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,name));
+                    string number=((ValuePattern)box.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+                    return double.Parse(number.Replace(',','.'),System.Globalization.CultureInfo.InvariantCulture);
+                }
+                const string angleBox = "Bend angle (degrees)";
+                const string radiusBox = "Centerline radius (mm)";
                 CheckContinue(2);
                 Press("Add spool");
                 SetSize("Spool length (mm)","100");
                 Press("Create spool");
                 CheckContinue(3);
-                Press("90° elbow");
-                SetSize("Centerline radius (mm)","31");
+                Press("Add elbow");
+                Check(Near(Input(angleBox),90) && Near(Input(radiusBox),93),"Unexpected defaults.");
+                foreach(double degrees in new[] {22.5,30,45,60,90,135,180})
+                {
+                    Press(degrees.ToString(System.Globalization.CultureInfo.InvariantCulture)+"°");
+                    Check(Near(Input(angleBox),degrees),"Preset did not set angle.");
+                }
+                Press("Short · 1 × OD");
+                Check(Near(Input(radiusBox),62),"Wrong short radius.");
+                Press("Long · 1.5 × OD");
+                Check(Near(Input(radiusBox),93),"Wrong long radius.");
+                foreach(string invalid in new[]{"0","181","-45","1+2"})
+                {
+                    SetSize(angleBox,invalid);
+                    var create=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Create elbow"));
+                    Check(!create.Current.IsEnabled,"Invalid angle accepted.");
+                }
+                Press("45°");
+                SetSize(radiusBox,"31");
                 Check(Text().Contains("Radius must be") && doc.ComponentDefinition.Occurrences.Count==3,"Invalid radius accepted.");
                 Press("Back");
                 CheckContinue(3);
-                Press("90° elbow");
-                SetSize("Centerline radius (mm)","100");
+                Press("Add elbow");
+                Check(Near(Input(angleBox),90) && Near(Input(radiusBox),93),"Back did not discard preview.");
+                SetSize(angleBox,"73,25");
+                SetSize(radiusBox,"100");
                 Press("+90°");
                 Press("Create elbow");
                 CheckContinue(4);
@@ -225,7 +265,14 @@ internal static class Program
                 var bendPart = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Elbow-001"));
                 bool EndOfRun(XYZ expected) => terminal.SurfaceBodies[1].Edges.Cast<Edge>()
                     .Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-expected).Length<1e-6 && Near(Connection.Read(e).Direction.Y,-1))==2;
-                Check(EndOfRun(new XYZ(59.175,-2,34)),"Wrong run after reopen.");
+                var elbowDef = (PartComponentDefinition)bendPart.Definition;
+                double custom = 73.25*Math.PI/180;
+                Check(Near((double)elbowDef.Parameters["BendAngle"].Value,custom),"Custom angle lost after reopen.");
+                var tip = new XYZ(49.175+10*Math.Sin(custom)+15*Math.Cos(custom),23-10*(1-Math.Cos(custom))-15*Math.Sin(custom),34);
+                Check(terminal.SurfaceBodies[1].Edges.Cast<Edge>().Count(e=>e.Geometry is Circle c &&
+                    (new XYZ(c.Center)-tip).Length<1e-6)==2,"Wrong custom elbow run after reopen.");
+                elbowDef.Parameters["BendAngle"].Value=Math.PI/2;
+                Check(reopened.Update2(false) && EndOfRun(new XYZ(59.175,-2,34)),"Bend angle edit failed.");
                 var pd=(PartComponentDefinition)added.Definition;
                 Check(pd.Features.ExtrudeFeatures.Count==1 && pd.Sketches.Count==1,"Native features missing.");
                 Check(Near((double)pd.Parameters["SpoolLength"].Value,24.175),"Saved length.");
@@ -236,7 +283,6 @@ internal static class Program
                 pd.Parameters["SpoolLength"].Value=30.0;
                 Check(reopened.Update2(false) && AtEnd(new XYZ(45,23,34)),"Failed parametric update.");
                 Check(EndOfRun(new XYZ(65,-2,34)),"Downstream run did not follow edit.");
-                var elbowDef = (PartComponentDefinition)bendPart.Definition;
                 elbowDef.Parameters["BendRadius"].Value=12.0;
                 Check(reopened.Update2(false) && EndOfRun(new XYZ(67,-4,34)),"Bend radius edit failed.");
                 var outlet = added.SurfaceBodies[1].Edges.Cast<Edge>().First(e=>e.Geometry is Circle c &&
@@ -250,7 +296,7 @@ internal static class Program
                 Check(reopened.Update2(false) && AtEnd(new XYZ(45,23,34)),"Diameter edit failed.");
                 double volume = Math.PI*(6.4*6.4-4.6*4.6)*30/4;
                 Check(Near(pd.MassProperties.Volume,volume),"Updated volume mismatch.");
-                Console.WriteLine("PASS continuous routing, invalid input, back, finish, reopen, length and bend edits, OD/ID and reusable outlet.");
+                Console.WriteLine("PASS all angle and radius buttons, invalid input, Back, 73.25° run, Finish, reopen, angle/radius/length edits, OD/ID and reusable outlet.");
                 reopened.Close(true);
                 foreach (string name in new[]{"Spool-001.ipt","Spool-002.ipt","Spool-003.ipt","Elbow-001.ipt"})
                     System.IO.File.Delete(Path.Combine(folder,name));

@@ -7,26 +7,31 @@ internal sealed class Segment
 {
     internal Connection Inlet { get; }
     internal double Size { get; }
-    internal bool IsElbow { get; }
+    internal double AngleRadians { get; }
+    internal bool IsElbow => AngleRadians > 0;
     internal XYZ LocalX { get; }
-    internal XYZ OutletDirection => IsElbow ? LocalX : Inlet.Direction;
-    internal XYZ End => IsElbow ? ArcPoint(Math.PI/2) : Inlet.Center + Inlet.Direction*Size;
-    internal double Length => IsElbow ? Size*Math.PI/2 : Size;
+    internal XYZ OutletDirection => Inlet.Direction*Math.Cos(AngleRadians) + LocalX*Math.Sin(AngleRadians);
+    internal XYZ End => IsElbow ? ArcPoint(AngleRadians) : Inlet.Center + Inlet.Direction*Size;
+    internal double Length => IsElbow ? Size*AngleRadians : Size;
     internal string Prefix => IsElbow ? "Elbow" : "Spool";
 
-    internal static Segment Straight(Connection inlet,double lengthMm) => new(inlet,lengthMm,false,0);
-    internal static Segment Elbow(Connection inlet,double radiusMm,double rollDegrees) =>
-        new(inlet,radiusMm,true,rollDegrees);
+    internal static Segment Straight(Connection inlet,double lengthMm) => new(inlet,lengthMm,0,0);
+    internal static Segment Elbow(Connection inlet,double radiusMm,double angleDegrees,double rollDegrees)
+    {
+        if (!(angleDegrees>0 && angleDegrees<=180))
+            throw new ArgumentOutOfRangeException(nameof(angleDegrees),"Bend angle must be greater than 0° and at most 180°.");
+        if (!(radiusMm/10 > inlet.OD.GetValueOrDefault()/2))
+            throw new ArgumentOutOfRangeException(nameof(radiusMm),"Centerline radius must exceed half the OD.");
+        return new Segment(inlet,radiusMm,angleDegrees*Math.PI/180,rollDegrees);
+    }
 
-    private Segment(Connection inlet,double mm,bool elbow,double roll)
+    private Segment(Connection inlet,double mm,double angleRadians,double roll)
     {
         if (!inlet.CanCreate) throw new InvalidOperationException("Select a flat annular end.");
         if (!(mm/10 > 0) || double.IsInfinity(mm)) throw new ArgumentOutOfRangeException(nameof(mm));
-        if (elbow && mm/10 <= inlet.OD!.Value/2)
-            throw new ArgumentOutOfRangeException(nameof(mm),"Centerline radius must exceed half the OD.");
         if (double.IsNaN(roll) || double.IsInfinity(roll)) throw new ArgumentOutOfRangeException(nameof(roll));
         Inlet = inlet;
-        IsElbow = elbow;
+        AngleRadians = angleRadians;
         Size = mm/10;
         var z = inlet.Direction;
         var reference = Math.Abs(z.Z)<0.999999 ? new XYZ(0,0,1) : new XYZ(1,0,0);
