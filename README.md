@@ -16,8 +16,6 @@ Step 5 adds concentric and eccentric reducers. Enter the axial length and outlet
 
 - [Step 4 — Adjustable elbow angles and radii](Release/Case2.0%20-%20Routing%20Step%204%20-%202026.zip)
 - [Step 3 — Continuous routing and 90° elbows](Release/Case2.0%20-%20Routing%20Step%203%20-%202026.zip)
-- [Step 2 — Straight creation](Release/Case2.0%20-%20Routing%20Step%202%20-%202026.zip)
-- [Step 1 — Circular edge recognition and direction preview](Release/Case2.0%20-%20Routing%202026.zip)
 
 The working source is Step 5. The ZIPs preserve the original packaged builds. Install one version at a time.
 
