@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using Inventor;
+
+namespace Routing;
+
+// Only interaction graphics are used. Inventor owns their lifetime for the command.
+internal sealed class DirectionArrow
+{
+    private readonly InteractionGraphics graphics;
+    private readonly GraphicsCoordinateSet coordinates;
+    private readonly GraphicsNode node;
+    private readonly List<double> values = new();
+
+    internal DirectionArrow(InteractionGraphics graphics)
+    {
+        this.graphics = graphics;
+        var data = graphics.GraphicsDataSets;
+        coordinates = data.CreateCoordinateSet(1);
+        var colors = data.CreateColorSet(2);
+        colors.Add(1,255,110,12);
+        node = graphics.OverlayClientGraphics.AddNode(1);
+        node.Selectable = false;
+        var lines = node.AddLineGraphics();
+        lines.CoordinateSet = coordinates;
+        lines.ColorSet = colors;
+        lines.ColorBinding = ColorBindingEnum.kOverallColor;
+        lines.LineWeight = 4;
+        lines.BurnThrough = true;
+    }
+
+    private void Line(XYZ start, XYZ end)
+    {
+        values.Add(start.X); values.Add(start.Y); values.Add(start.Z);
+        values.Add(end.X); values.Add(end.Y); values.Add(end.Z);
+    }
+
+    internal void Clear(View view)
+    {
+        node.Visible = false;
+        graphics.UpdateOverlayGraphics(view);
+    }
+
+    internal string Show(Connection port, View view,Segment? bend)
+    {
+        values.Clear();
+        var camera = view.Camera;
+        camera.GetExtents(out _,out double height);
+        var eye = new XYZ(camera.Eye);
+        var target = new XYZ(camera.Target);
+        var forward = (target-eye).Unit();
+        var origin = bend?.End ?? port.Center;
+        var axis = bend?.OutletDirection ?? port.Direction;
+        if (bend != null)
+        {
+            var last = port.Center;
+            for (int i=1;i<=36;i++)
+            {
+                var next = bend.ArcPoint(i*Math.PI/72);
+                Line(last,next);
+                last = next;
+            }
+        }
+        double pixel = height/Math.Max(1,view.Height);
+        if (camera.Perspective)
+        {
+            pixel *= Math.Max(0.01,(origin-eye).Dot(forward)/(target-eye).Length);
+            forward = (origin-eye).Unit();
+        }
+
+        var transverse = axis.Cross(forward);
+        string legend = "";
+        if (transverse.Length < 0.12)
+        {
+            // Looking down the axis: dot points towards the viewer, cross points away.
+            var right = forward.Cross(new XYZ(camera.UpVector)).Unit();
+            var up = right.Cross(forward).Unit();
+            XYZ OnCircle(double a) => origin + (right*Math.Cos(a)+up*Math.Sin(a))*(pixel*17);
+            for (int i=0;i<40;i++)
+                Line(OnCircle(i*Math.PI/20),OnCircle((i+1)*Math.PI/20));
+            if (axis.Dot(forward)>0)
+            {
+                foreach (int sign in new[] {-1,1})
+                {
+                    var delta = (right + up*sign)*(pixel*7);
+                    Line(origin-delta,origin+delta);
+                }
+                legend = "Cross points away from you";
+            }
+            else
+            {
+                for (int i=-2;i<=2;i++)
+                    Line(origin+(right*i-up*2)*pixel,origin+(right*i+up*2)*pixel);
+                legend = "Dot points toward you";
+            }
+        }
+        else
+        {
+            // A camera-facing arrowhead stays legible even at an oblique angle.
+            double length = pixel*Math.Min(150,view.Height*0.22)/transverse.Length;
+            var tip = origin + axis*length;
+            var wing = transverse.Unit()*(pixel*10);
+            Line(origin,tip);
+            for (int i=0;i<=8;i++)
+            {
+                var basePoint = tip-axis*(length*0.2);
+                Line(tip,basePoint + wing*((i-4)/4.0));
+            }
+            Line(origin-transverse.Unit()*(pixel*5),origin+transverse.Unit()*(pixel*5));
+        }
+        double[] xyz = values.ToArray();
+        coordinates.PutCoordinates(ref xyz);
+        node.Visible = true;
+        graphics.UpdateOverlayGraphics(view);
+        return legend;
+    }
+}

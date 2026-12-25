@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Connection.cs"/>
+    <Compile Include="..\RouteBuilder.cs"/>
+    <Compile Include="..\Segment.cs"/>
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="Autodesk.Inventor.Interop" HintPath="$(ProgramW6432)\Autodesk\Inventor 2026\Bin\Autodesk.Inventor.Interop.dll" EmbedInteropTypes="false"/>
+  </ItemGroup>
+</Project>

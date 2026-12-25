@@ -1,0 +1,273 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Windows.Automation;
+using Inventor;
+using Path=System.IO.Path;
+
+namespace Routing;
+
+internal static class Program
+{
+    static void Check(bool valid,string problem)
+    {
+        if (!valid) throw new InvalidOperationException(problem);
+    }
+    static bool Near(double a,double b) => Math.Abs(a-b)<1e-6;
+
+    [STAThread] static int Main(string[] args)
+    {
+        var app=(Application)Activator.CreateInstance(Type.GetTypeFromProgID("Inventor.Application"));
+        if (app.Visible || app.Documents.Count != 0 || app.SoftwareVersion.DisplayVersion != "2026")
+            throw new Exception("Requires an isolated empty Inventor 2026 instance.");
+        try
+        {
+            app.SilentOperation=true;
+            bool checkStartup=args.Contains("--startup");
+            bool ui=args.Contains("--ui") || checkStartup;
+            if(checkStartup) app.SilentOperation=false;
+            if (ui) app.Visible=true;
+            var doc=(AssemblyDocument)app.Documents.Add(DocumentTypeEnum.kAssemblyDocumentObject,
+                app.FileManager.GetTemplateFile(DocumentTypeEnum.kAssemblyDocumentObject),ui);
+            var tg=app.TransientGeometry;
+            var transform=tg.CreateMatrix();
+            transform.SetToRotation(Math.PI/2,tg.CreateVector(0,1,0),tg.CreatePoint());
+            transform.SetTranslation(tg.CreateVector(12,23,34));
+            var occ=doc.ComponentDefinition.Occurrences.Add(
+                Path.GetFullPath(@"Inventor Samples\Hydraulic Rod Gland.ipt"),transform);
+            Check(doc.Update2(false),"Assembly update failed.");
+            var circles=occ.SurfaceBodies[1].Edges.Cast<Edge>().Where(e=>e.GeometryType==CurveTypeEnum.kCircleCurve)
+                .Select(e=>(edge:e,port:Connection.Read(e))).ToList();
+            var top=circles.Where(t=>Near(t.port.Center.X,15)).ToList();
+            var bottom=circles.Where(t=>Near(t.port.Center.X,9.8)).ToList();
+            Check(top.Count==2 && bottom.Count==2,"Expected two pairs of circular rims.");
+            foreach(var item in top.Concat(bottom))
+            {
+                var r=item.port;
+                bool positive=Near(r.Center.X,15);
+                Check(Near(r.Center.Y,23) && Near(r.Center.Z,34),"Center mismatch.");
+                Check(Near(r.OD??0,positive?6.2:7.6) && Near(r.ID??0,positive?4.4:3.2),"Rim mismatch.");
+                Check(r.OutwardKnown && Near(r.Direction.X,positive?1:-1),"Outward direction mismatch.");
+                var initial=r.Direction;
+                r.Flip();
+                Check((r.Direction+initial).Length<1e-8,"Flip mismatch.");
+                r.Flip();
+                Check((r.Direction-initial).Length<1e-8,"Second flip mismatch.");
+            }
+            Check(circles.Any(t=>Near(t.port.SelectedDiameter,1)&&t.port.OD==null&&t.port.ID==null),"Ambiguous hole misclassified.");
+            Console.WriteLine("PASS assembly transforms, OD/ID, outward normals, flip, ambiguous holes");
+            if (!ui)
+            {
+                string folder = System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
+                Console.WriteLine(folder);
+                try
+                {
+                    var builder = new RouteBuilder(app);
+                    var ambiguous = circles.First(t=>Near(t.port.SelectedDiameter,1)).port;
+                    try {Segment.Straight(ambiguous,100);throw new Exception("Ambiguous edge accepted.");}
+                    catch (InvalidOperationException) { }
+                    int quarterTurns = 0;
+                    foreach(var item in top.Concat(bottom))
+                    {
+                        var r=item.port;
+                        if(Near(r.SelectedDiameter,r.ID!.Value)) r.Flip();
+                        string output = RouteBuilder.NextPath(folder,"Spool");
+                        Console.WriteLine($"Build OD {r.OD} ID {r.ID} from {r.SelectedDiameter}, flip {r.Flipped}");
+                        var outlet = builder.Create(doc,Segment.Straight(r,241.75),output);
+                        var spool = doc.ComponentDefinition.Occurrences[2];
+                        var def = (PartComponentDefinition)spool.Definition;
+                        Check(def.Features.ExtrudeFeatures.Count==1 && def.Sketches.Count==1,"Native features missing.");
+                        Check(Near((double)def.Parameters["SpoolLength"].Value,24.175),"Wrong length.");
+                        Check(Near((double)def.Parameters["SpoolOD"].Value,r.OD!.Value) && Near((double)def.Parameters["SpoolID"].Value,r.ID.Value),"Wrong diameters.");
+                        var farEnd=r.Center+r.Direction*24.175;
+                        Check(spool.SurfaceBodies[1].Edges.Cast<Edge>().Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-farEnd).Length<1e-6)==2,"Wrong endpoint.");
+                        Check(doc.ComponentDefinition.Constraints.Count==1,"Missing connection.");
+                        Console.WriteLine($"PASS {output} {def.MassProperties.Volume} cm3");
+                        int roll = quarterTurns++ * 90;
+                        var elbow = Segment.Elbow(outlet,100,roll);
+                        var exit = builder.Create(doc,elbow,RouteBuilder.NextPath(folder,"Elbow"));
+                        Check(Near(exit.Direction.Y,-r.Direction.X*Math.Sin(roll*Math.PI/180)) &&
+                            Near(exit.Direction.Z,Math.Cos(roll*Math.PI/180)),"Unexpected turn.");
+                        var bend = (PartComponentDefinition)doc.ComponentDefinition.Occurrences[3].Definition;
+                        Check(bend.Features.RevolveFeatures.Count==1 && Near((double)bend.Parameters["BendRadius"].Value,10),"Wrong elbow.");
+                        var another = builder.Create(doc,Segment.Elbow(exit,120,37),RouteBuilder.NextPath(folder,"Elbow"));
+                        builder.Create(doc,Segment.Straight(another,120),RouteBuilder.NextPath(folder,"Spool"));
+                        Console.WriteLine($"PASS chain with {roll}° and 37° roll and terminal spool");
+                        for(int i=5;i>=3;i--) doc.ComponentDefinition.Occurrences[i].Delete();
+                        spool.Delete();
+                        Check(doc.ComponentDefinition.Occurrences.Count==1,"Occurrence cleanup failed.");
+                    }
+                }
+                finally
+                {
+                    doc.Close(true);
+                    foreach (var path in System.IO.Directory.GetFiles(folder,"*.ipt"))
+                        System.IO.File.Delete(path);
+                    if (!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
+                }
+                return 0;
+            }
+            if(ui)
+            {
+                for (int i=0;i<50 && !app.Ready;i++)Thread.Sleep(100);
+                var plugin=app.ApplicationAddIns.ItemById["{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}"];
+                Console.WriteLine($"Routing loaded {plugin.Activated}, auto {plugin.LoadAutomatically}, behavior {plugin.LoadBehavior} at {plugin.Location}");
+                if(checkStartup)
+                {
+                    app.SilentOperation=true;
+                    string scratch = Path.GetFullPath(Path.Combine("Inventor Samples", "RoutingCheck-"+Guid.NewGuid().ToString("N")+".iam"));
+                    doc.SaveAs(scratch,false);
+                    doc.Close(true);
+                    try
+                    {
+                        var opened = app.Documents.Open(scratch,true);
+                        Thread.Sleep(1000);
+                        bool loaded=plugin.Activated;
+                        Console.WriteLine("Automatic activation after opening a saved assembly: "+loaded);
+                        opened.Close(true);
+                        return loaded ? 0 : 2;
+                    }
+                    finally { System.IO.File.Delete(scratch); }
+                }
+                Check(plugin.Activated,"Routing did not load automatically.");
+                Check(plugin.Location.EndsWith("InventorRouting.Step3.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                string folder = System.IO.Directory.CreateDirectory(Path.GetFullPath(Path.Combine("Routing","Tests","bin","Session-"+Guid.NewGuid().ToString("N")))).FullName;
+                string file = Path.Combine(folder,"Test.iam");
+                Console.WriteLine("UI test "+folder);
+                doc.SaveAs(file,false);
+                var camera=app.ActiveView.Camera;
+                camera.ViewOrientationType=ViewOrientationTypeEnum.kIsoTopRightViewOrientation;
+                camera.Fit();camera.ApplyWithoutTransition();
+                var command=app.CommandManager.ControlDefinitions["Routing.Start"];
+                var panel=app.UserInterfaceManager.Ribbons["Assembly"].RibbonTabs["id_TabAssemble"].RibbonPanels["Routing.Assembly"];
+                Check(panel.CommandControls.Count==1 && command.Enabled,"Ribbon command unavailable.");
+                doc.Dirty=false;
+                doc.SelectSet.Select(top.First(t=>Near(t.port.SelectedDiameter,6.2)).edge);
+                Console.WriteLine($"Preselected {doc.SelectSet.Count}. Starting.");
+                command.Execute();
+                Thread.Sleep(800);
+                Console.WriteLine("Command "+app.CommandManager.ActiveCommand+" Status "+app.StatusBarText);
+                var frame=AutomationElement.FromHandle(new IntPtr(app.MainFrameHWND));
+                var byName=new PropertyCondition(AutomationElement.NameProperty,"Routing — Start point");
+                var dialog=frame.FindFirst(TreeScope.Children,byName);
+                if(dialog==null) throw new Exception("No Routing panel.");
+                string Text() => string.Join(" | ",dialog.FindAll(TreeScope.Children,Condition.TrueCondition)
+                    .Cast<AutomationElement>().Select(e=>e.Current.Name));
+                void Press(string caption)
+                {
+                    var button=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,caption));
+                    if(button==null)throw new Exception("Missing "+caption+" in "+Text());
+                    ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                    Thread.Sleep(500);
+                }
+                string before=Text();
+                Console.WriteLine(before);
+                Check(!before.Contains("Assembly center") && !before.Contains("Routing direction") &&
+                    before.Contains("62 mm") && before.Contains("44 mm"),"Unexpected initial reading.");
+                Press("Flip direction");
+                string after=Text();
+                Console.WriteLine(after);
+                Check(after.Contains("Flipped"),"Flip failed.");
+                Press("Confirm direction");
+                Press("Back");
+                Press("Flip direction");
+                Press("Confirm direction");
+                var field=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Spool length (mm)"));
+                var value=(ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern);
+                value.SetValue("0");
+                Press("Create spool");
+                Check(Text().Contains("Enter mm > 0") && !doc.Dirty,"Invalid length accepted.");
+                value.SetValue("241.75");
+                Press("Create spool");
+                for(int i=0;i<70 && !System.IO.File.Exists(Path.Combine(folder,"Spool-001.ipt"));i++) Thread.Sleep(200);
+                Console.WriteLine(app.StatusBarText);
+                Check(doc.Dirty && doc.ComponentDefinition.Occurrences.Count==2,"Missing occurrence.");
+                Check(doc.ComponentDefinition.Constraints.Count==1,"Insert missing.");
+                void CheckContinue(int count)
+                {
+                    Console.WriteLine("Current command "+app.CommandManager.ActiveCommand+" "+Text());
+                    Check(app.CommandManager.ActiveCommand=="Routing.Start" && Text().Contains("Add spool") &&
+                        Text().Contains("90° elbow") && doc.ComponentDefinition.Occurrences.Count==count,"Continuation failed.");
+                }
+                void SetSize(string name,string input)
+                {
+                    var box=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,name));
+                    ((ValuePattern)box.GetCurrentPattern(ValuePattern.Pattern)).SetValue(input);
+                }
+                CheckContinue(2);
+                Press("Add spool");
+                SetSize("Spool length (mm)","100");
+                Press("Create spool");
+                CheckContinue(3);
+                Press("90° elbow");
+                SetSize("Centerline radius (mm)","31");
+                Check(Text().Contains("Radius must be") && doc.ComponentDefinition.Occurrences.Count==3,"Invalid radius accepted.");
+                Press("Back");
+                CheckContinue(3);
+                Press("90° elbow");
+                SetSize("Centerline radius (mm)","100");
+                Press("+90°");
+                Press("Create elbow");
+                CheckContinue(4);
+                Press("Add spool");
+                SetSize("Spool length (mm)","150");
+                Press("Create spool");
+                CheckContinue(5);
+                Press("Finish");
+                Check(app.CommandManager.ActiveCommand!="Routing.Start","Command still running.");
+                Check(doc.ComponentDefinition.Constraints.Count==5,"Expected four inserts and a roll constraint.");
+                doc.Save();
+                doc.Close(true);
+                var reopened=(AssemblyDocument)app.Documents.Open(file,false);
+                Check(reopened.Update2(false),"Reopen failed.");
+                var added=reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Spool-001"));
+                var terminal = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Spool-003"));
+                var bendPart = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Elbow-001"));
+                bool EndOfRun(XYZ expected) => terminal.SurfaceBodies[1].Edges.Cast<Edge>()
+                    .Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-expected).Length<1e-6 && Near(Connection.Read(e).Direction.Y,-1))==2;
+                Check(EndOfRun(new XYZ(59.175,-2,34)),"Wrong run after reopen.");
+                var pd=(PartComponentDefinition)added.Definition;
+                Check(pd.Features.ExtrudeFeatures.Count==1 && pd.Sketches.Count==1,"Native features missing.");
+                Check(Near((double)pd.Parameters["SpoolLength"].Value,24.175),"Saved length.");
+                var end=top.First().port.Center+top.First().port.Direction*24.175;
+                bool AtEnd(XYZ expected) => added.SurfaceBodies[1].Edges.Cast<Edge>()
+                    .Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-expected).Length<1e-6)==2;
+                Check(AtEnd(end),"Unexpected placement after reopen.");
+                pd.Parameters["SpoolLength"].Value=30.0;
+                Check(reopened.Update2(false) && AtEnd(new XYZ(45,23,34)),"Failed parametric update.");
+                Check(EndOfRun(new XYZ(65,-2,34)),"Downstream run did not follow edit.");
+                var elbowDef = (PartComponentDefinition)bendPart.Definition;
+                elbowDef.Parameters["BendRadius"].Value=12.0;
+                Check(reopened.Update2(false) && EndOfRun(new XYZ(67,-4,34)),"Bend radius edit failed.");
+                var outlet = added.SurfaceBodies[1].Edges.Cast<Edge>().First(e=>e.Geometry is Circle c &&
+                    (new XYZ(c.Center)-new XYZ(45,23,34)).Length<1e-6);
+                var next = Connection.Read(outlet);
+                Check(next.CanCreate && Near(next.OD!.Value,6.2) && Near(next.ID!.Value,4.4) &&
+                    Near(next.Direction.X,1),"Spool outlet is not reusable.");
+                Check(Path.GetFileName(RouteBuilder.NextPath(folder,"Spool"))=="Spool-004.ipt","Duplicate filename.");
+                pd.Parameters["SpoolOD"].Value=6.4;
+                pd.Parameters["SpoolID"].Value=4.6;
+                Check(reopened.Update2(false) && AtEnd(new XYZ(45,23,34)),"Diameter edit failed.");
+                double volume = Math.PI*(6.4*6.4-4.6*4.6)*30/4;
+                Check(Near(pd.MassProperties.Volume,volume),"Updated volume mismatch.");
+                Console.WriteLine("PASS continuous routing, invalid input, back, finish, reopen, length and bend edits, OD/ID and reusable outlet.");
+                reopened.Close(true);
+                foreach (string name in new[]{"Spool-001.ipt","Spool-002.ipt","Spool-003.ipt","Elbow-001.ipt"})
+                    System.IO.File.Delete(Path.Combine(folder,name));
+                System.IO.File.Delete(file);
+                var history = Path.Combine(folder,"OldVersions");
+                if (System.IO.Directory.Exists(history))
+                {
+                    System.IO.File.Delete(Path.Combine(history,"Test.0001.iam"));
+                    if(!System.IO.Directory.EnumerateFileSystemEntries(history).Any()) System.IO.Directory.Delete(history);
+                }
+                if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
+                return 0;
+            }
+            doc.Close(true);
+            return 0;
+        }
+        catch (Exception e) { Console.WriteLine(e); return 1; }
+        finally {app.Quit();}
+    }
+}

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>InventorRouting.Step3</AssemblyName>
+    <Version>2.0.2</Version>
+    <Nullable>enable</Nullable>
+    <InventorBin Condition="'$(InventorBin)' == ''">$(ProgramW6432)\Autodesk\Inventor 2026\Bin</InventorBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Tests\**\*.cs"/>
+    <Reference Include="Autodesk.Inventor.Interop" HintPath="$(InventorBin)\Autodesk.Inventor.Interop.dll" Private="false" EmbedInteropTypes="false"/>
+    <None Update="InventorRouting.addin" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>

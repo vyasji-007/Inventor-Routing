@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+/Inventor Samples/
+*.ipt
+*.iam
+*.idw
+*.dwg
+OldVersions/
