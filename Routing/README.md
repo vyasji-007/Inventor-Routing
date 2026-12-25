@@ -1,14 +1,32 @@
-# Routing for Inventor 2026 — Case 2.0, Step 5
+# Routing for Inventor 2026 — Case 2.0, Step 6
 
 ## Create a connected run
 
 1. In a top-level assembly, choose **Assemble → Routing → Route Start**. Select either full circular rim of a flat annular face. You can also preselect one rim.
 2. Check OD and ID in millimetres. The orange arrow starts at the common center. Use **Flip direction** if needed. A dot points toward you and a cross points away.
-3. Choose **Confirm direction** and start with **Straight** or **Reducer**. For **Straight**, enter the length in millimetres and choose **Create Straight**.
-4. At each new free end, choose **Straight**, **Elbow** or **Reducer**. Each placement reads the actual outlet position, direction and diameters for the next part.
+3. Choose **Confirm direction** and select **Content Center** or one of the **Custom/Fabricated** controls. Custom routes can start with **Straight** or **Reducer**. For **Straight**, enter a length in millimetres and choose **Create Straight**.
+4. At each free end choose a catalog fitting or a custom **Straight**, **Elbow** or **Reducer**. The panel reads the placed component's actual outlet position, direction and diameters.
 5. **Back** discards the current preview. **Finish**, Esc or closing the panel ends the command and keeps placed parts. Save the assembly to retain the connections.
 
-## Reducer options
+## Content Center
+
+1. In **Content Center**, select the fitting category. The browser lists the current project's elbow, reducer, tee and flange families and their subcategories. If no families are available, check the active project's library configuration. The add-in does not install libraries or change project settings.
+2. Filter by standard organization or search the family name. For example, look for ASME B16.5 under ANSI, or type DIN 2605. Select the family and choose **Show sizes**.
+3. Filter the displayed table by designation, size or material. Select a row and choose **Check ports**. Inventor creates or reuses the standard IPT in its configured member cache. Checking can leave a cached IPT even when you cancel. Existing members are not refreshed or modified by the command.
+4. Confirm the **Matching inlet**, select **Continue from**, and set **Roll**. For a tee, choose the branch or through outlet. The orange rings and lines are schematic. The arrow identifies the selected exit. Check the member's specification, material, orientation and mating faces before choosing **Place fitting**.
+5. Save the assembly to retain the member reference. Make sure the same referenced files are available on any other machine opening the assembly. The release ZIP contains no library data or member IPTs.
+
+### Supported connections
+
+The add-in checks that the measured OD and ID match the source within 0.0001 mm. It uses the member's work points and collinear axes to verify circular ends on flat faces. A supported member must have one solid and at least two verifiable ports. Only those ports are offered. Bolt holes do not count as an inlet or an outlet. The selected member stays a standard Content Center occurrence. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
+
+Use this workflow for face-to-face connections. Matching diameters alone cannot establish a compatible standard, pressure rating, thread, seal, flange bolt pattern or engagement depth. Socket insertion, threaded engagement, gasket allowance, interference checks, automatic fitting substitution in completed routes and families requiring custom parameters are outside this release. Split or spline-shaped rims may have no recognized port. For example, use **Custom/Fabricated → Reducer → Eccentric** if a DIN 2616 member has spline-shaped bores.
+
+### Example
+
+On a 21.3 mm OD and 18.1 mm ID end, try **Elbows → DIN 2605 90 Deg Elbow Type 5** with designation 21.3 - 1.6S, if available. After placement, select **Content Center → Tees → DIN 2615-1 Tee** and check the matching ends. Family names and row order depend on library version and language.
+
+## Custom/Fabricated — Reducer options
 
 1. Choose **Concentric** for a common axis or **Eccentric** for a parallel offset.
 2. Enter **Axial length**, **Outlet OD** and **Outlet ID** in millimetres. The outlet OD must differ from the inlet OD. The outlet ID must be positive and smaller than the outlet OD. Either end can be the larger one.
@@ -17,14 +35,14 @@
 
 Each reducer has an outer loft and a bore cut. The IPT parameters are InletOD, InletID, OutletOD, OutletID and ReducerLength. The eccentric version derives ReducerOffset from the two outside diameters. Use the assembly angle constraint to adjust the roll.
 
-## Elbow options
+## Custom/Fabricated — Elbow options
 
 - **Bend angle** — Choose 22.5°, 30°, 45°, 60°, 90°, 135° or 180°, or type any angle greater than 0° and up to 180°. The first elbow defaults to 90°. A 180° return reverses the outlet direction and offsets it by twice the centerline radius.
 - **Centerline radius** — Use **Short** for 1 × the measured OD or **Long** for 1.5 × OD (default). You can also type a radius in millimetres greater than half the OD. For a measured 62 mm OD, the two presets give 62 mm and 93 mm. These are geometric shortcuts. Verify the required fitting dimensions against the applicable catalog before fabrication.
 - **Roll** — Use **+90°** for quarter turns or enter a rotation in degrees. Zero points toward assembly +Z projected onto the connection plane, using +X near a vertical inlet. Positive rotation follows the right-hand rule about the incoming direction.
 - **Preview** — Check the orange centerline arc and outlet arrow as you change the angle, radius or roll. The active preset is highlighted. The panel accepts a decimal point or comma in the angle and radius fields. The last confirmed angle, radius and roll are reused during the same run.
 
-## Parts and geometry
+## Custom/Fabricated — Parts and geometry
 
 Parts use the next unused filenames Straight-001.ipt, Reducer-001.ipt, Elbow-001.ipt and so on alongside the saved assembly. For an unsaved assembly, choose the first part path. Subsequent parts use that folder for the rest of the run. Undoing a placement leaves its IPT on disk.
 
@@ -34,8 +52,8 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Step 5 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Step 6 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## Tests
 
-Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. The integration tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.
+Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.

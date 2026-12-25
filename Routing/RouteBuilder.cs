@@ -203,7 +203,7 @@ internal sealed class RouteBuilder
             var part = def.Occurrences.Add(path,Placement(segment));
             var start = RimAt(part,port.Center,port.SelectedDiameter);
             var insert = def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
-            var turn = segment.RequiresRoll ? OrientFitting(def,source.ContainingOccurrence,part,segment) : null;
+            var turn = segment.RequiresRoll ? OrientFitting(def,source.ContainingOccurrence,part,3) : null;
             if (!assembly.Update2(false) || insert.HealthStatus != HealthStatusEnum.kUpToDateHealth ||
                 (turn != null && turn.HealthStatus != HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not solve the connection.");
@@ -224,11 +224,47 @@ internal sealed class RouteBuilder
         }
     }
 
-    // LockRotation aligns the circular seams and would discard the selected roll.
-    // Use the upstream Y axis when perpendicular, or the least parallel origin
-    // axis for an arbitrary initial face. Keep the fitting relative to that part.
+    internal Connection PlaceCatalog(AssemblyDocument assembly,CatalogPlacement plan)
+    {
+        if (!assembly.IsModifiable || (assembly.RequiresUpdate && !assembly.Update2(false)))
+            throw new InvalidOperationException("Update the assembly and check edit access before routing.");
+        var port=plan.Source;
+        var source=port.CheckedEdge();
+        var def=assembly.ComponentDefinition;
+        var tx=app.TransactionManager.StartTransaction((_Document)assembly,"Place Content Center fitting");
+        try
+        {
+            var part=def.Occurrences.Add(plan.Member.FileName,plan.Transform(tg));
+            if(part.Definition is not PartComponentDefinition definition || !definition.IsContentMember)
+                throw new InvalidOperationException("The inserted part is not a standard Content Center member.");
+            var start=RimAt(part,port.Center,port.SelectedDiameter);
+            var insert=def.Constraints.AddInsertConstraint(source,start,!port.Flipped,0.0);
+            var turn=OrientFitting(def,source.ContainingOccurrence,part,plan.Inlet.Axis);
+            if(!assembly.Update2(false) || insert.HealthStatus!=HealthStatusEnum.kUpToDateHealth ||
+                turn.HealthStatus!=HealthStatusEnum.kUpToDateHealth)
+                throw new InvalidOperationException("Inventor could not constrain this fitting.");
+            port.CheckedEdge();
+            Connection? outlet=null;
+            foreach(var end in plan.Member.Ports)
+            {
+                var rim=RimAt(part,plan.Position(end.Center),end.OD);
+                var live=Connection.Read(rim,true);
+                if(!live.CanCreate || Math.Abs(live.OD!.Value-end.OD)>Tolerance ||
+                   Math.Abs(live.ID!.Value-end.ID)>Tolerance || (live.Direction-plan.Rotate(end.Normal)).Length>Tolerance)
+                    throw new InvalidOperationException("The catalog connections changed. Inspect the member again.");
+                if(end==plan.Outlet) outlet=live;
+            }
+            if(outlet==null) throw new InvalidOperationException("The selected outlet could not be verified.");
+            tx.End();
+            return outlet;
+        }
+        catch { tx.Abort(); throw; }
+    }
+
+    // LockRotation would align circular seams and discard the selected roll.
+    // Measure the angle about the fitting's actual inlet axis, which need not be local Z.
     private static AngleConstraint OrientFitting(AssemblyComponentDefinition def, ComponentOccurrence previous,
-        ComponentOccurrence fitting, Segment segment)
+        ComponentOccurrence fitting, int normalIndex)
     {
         WorkAxisProxy Axis(ComponentOccurrence occurrence,int index)
         {
@@ -236,25 +272,26 @@ internal sealed class RouteBuilder
             occurrence.CreateGeometryProxy(axes[index],out object proxy);
             return (WorkAxisProxy)proxy;
         }
-        var from = Axis(previous,2);
-        var to = Axis(fitting,1);
-        var normal = Axis(fitting,3);
-        var a = new XYZ(from.Line.Direction);
-        if (Math.Abs(a.Dot(segment.Inlet.Direction))>1e-7)
+        var normal = Axis(fitting,normalIndex);
+        var n=new XYZ(normal.Line.Direction);
+        WorkAxisProxy Transverse(ComponentOccurrence part,int preferred)
         {
-            foreach (int index in new[] {1,3})
+            var best=Axis(part,preferred);
+            double alignment=Math.Abs(new XYZ(best.Line.Direction).Dot(n));
+            for(int i=1;i<=3 && alignment>1e-7;i++)
             {
-                var candidate = Axis(previous,index);
-                var axis = new XYZ(candidate.Line.Direction);
-                if (Math.Abs(axis.Dot(segment.Inlet.Direction)) < Math.Abs(a.Dot(segment.Inlet.Direction)))
-                {
-                    from = candidate;
-                    a = axis;
-                }
+                if(i==preferred) continue;
+                var candidate=Axis(part,i);
+                double score=Math.Abs(new XYZ(candidate.Line.Direction).Dot(n));
+                if(score<alignment) { best=candidate; alignment=score; }
             }
+            return best;
         }
-        var b = segment.LocalX;
-        double roll = Math.Atan2(segment.Inlet.Direction.Dot(a.Cross(b)),a.Dot(b));
+        var from=Transverse(previous,2);
+        var to=Transverse(fitting,1);
+        var a=new XYZ(from.Line.Direction);
+        var b=new XYZ(to.Line.Direction);
+        double roll=Math.Atan2(n.Dot(a.Cross(b)),a.Dot(b)-a.Dot(n)*b.Dot(n));
         if (roll < -1e-9) roll += 2*Math.PI;
         if (Math.Abs(roll)<1e-9) roll = 0;
         return def.Constraints.AddAngleConstraint(from,to,roll,

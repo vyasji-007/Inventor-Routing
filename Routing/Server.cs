@@ -21,6 +21,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
     private DirectionArrow? arrow;
     private PreviewPanel? panel;
     private Connection? port;
+    private ContentCatalog? catalog;
     private string? routeFolder;
     private bool stopping;
     private bool creating;
@@ -31,7 +32,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
         app = site.Application;
         command = app.CommandManager.ControlDefinitions.AddButtonDefinition(
             "Route Start","Routing.Start",CommandTypesEnum.kShapeEditCmdType,Client,
-            "Start with Straight or Reducer and continue from each free end.");
+            "Use Content Center or Custom/Fabricated parts and continue from each free end.");
         command.OnExecute += Start;
         ribbonEvents = app.UserInterfaceManager.UserInterfaceEvents;
         ribbonEvents.OnResetRibbonInterface += BuildRibbon;
@@ -70,6 +71,8 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             panel.FlipRequested += Flip;
             panel.PreviewChanged += Resume;
             panel.CreateRequested += Create;
+            panel.BrowseRequested += Browse;
+            panel.PlaceRequested += Place;
             panel.FormClosed += Closed;
             var area = Forms.Screen.FromHandle(new IntPtr(app.MainFrameHWND)).WorkingArea;
             panel.Left = Math.Max(area.Left,Math.Min(area.Right,app.Left+app.Width)-panel.Width-36);
@@ -99,7 +102,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             selection.OnSelect += Selected;
         }
         interaction.StatusBarText = continuing ?
-            "Choose Straight, Elbow or Reducer. Finish or Esc keeps placed parts." :
+            "Choose a Content Center or Custom/Fabricated part. Finish or Esc keeps placed parts." :
             "Select a circular edge and confirm the arrow. Esc to close.";
         interaction.Start();
     }
@@ -123,7 +126,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
     {
         if (interaction == null || port == null || panel == null || stopping) return;
         arrow ??= new DirectionArrow(interaction.InteractionGraphics);
-        panel.Legend(arrow.Show(port,view,panel.Preview));
+        panel.Legend(arrow.Show(port,view,panel.Preview,panel.Placement));
     }
 
     private void Reject(string error,View view)
@@ -146,45 +149,62 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
         Resume();
     }
 
-    private void Create(Segment segment)
+    private void Browse() => WithAssembly(port,(doc,current,palette)=>
     {
-        if (creating || stopping || port != segment.Inlet || !port.CanCreate || panel == null) return;
-        creating = true;
+        catalog ??= new ContentCatalog(app);
+        using var browser=new CatalogBrowser(catalog,current);
+        if(browser.ShowDialog(this)==Forms.DialogResult.OK && browser.Selected!=null)
+        {
+            current.CheckedEdge();
+            palette.DisplayMember(browser.Selected);
+        }
+        return null;
+    });
+
+    private void Place(CatalogPlacement plan) => WithAssembly(plan.Source,(doc,_,_)=>
+        new RouteBuilder(app).PlaceCatalog(doc,plan));
+
+    private void Create(Segment segment) => WithAssembly(segment.Inlet,(doc,_,palette)=>
+    {
+        string? folder=routeFolder ?? Path.GetDirectoryName(doc.FullFileName);
+        string path;
+        if(!string.IsNullOrEmpty(folder))
+            path=RouteBuilder.NextPath(folder,segment.Prefix);
+        else
+        {
+            using var picker=new Forms.SaveFileDialog {
+                Title="Save first "+segment.Prefix, Filter="Inventor part (*.ipt)|*.ipt",
+                DefaultExt="ipt", FileName=segment.Prefix+"-001.ipt", RestoreDirectory=true
+            };
+            if(picker.ShowDialog(palette)!=Forms.DialogResult.OK) return null;
+            path=picker.FileName;
+        }
+        var result=new RouteBuilder(app).Create(doc,segment,path);
+        routeFolder=Path.GetDirectoryName(path);
+        return result;
+    });
+
+    private void WithAssembly(Connection? expected,Func<AssemblyDocument,Connection,PreviewPanel,Connection?> action)
+    {
+        if(creating || stopping || expected==null || expected!=port || !expected.CanCreate || panel==null) return;
+        creating=true;
         try
         {
-            if (app.ActiveDocument is not AssemblyDocument doc || app.ActiveEditDocument != app.ActiveDocument)
+            if(app.ActiveDocument is not AssemblyDocument doc || app.ActiveEditDocument!=app.ActiveDocument)
                 throw new InvalidOperationException("Return to the top-level assembly and select the connection again.");
-            string? folder = routeFolder ?? Path.GetDirectoryName(doc.FullFileName);
-            string path;
-            if (!string.IsNullOrEmpty(folder))
-                path = RouteBuilder.NextPath(folder,segment.Prefix);
-            else
-            {
-                using var picker = new Forms.SaveFileDialog {
-                    Title="Save first "+segment.Prefix, Filter="Inventor part (*.ipt)|*.ipt",
-                    DefaultExt="ipt", FileName=segment.Prefix+"-001.ipt", RestoreDirectory=true
-                };
-                if (picker.ShowDialog(panel) != Forms.DialogResult.OK) return;
-                path = picker.FileName;
-            }
-
-            if (port != segment.Inlet || app.ActiveDocument != (_Document)doc)
-                throw new InvalidOperationException("The active connection changed. Select the edge again.");
-            // Inventor can terminate the selection interaction when a part is inserted.
-            // Keep the same modeless panel while the document transaction runs.
             EndInteraction(true);
             try
             {
-                var outlet = new RouteBuilder(app).Create(doc,segment,path);
-                if (panel==null) return;
-                routeFolder = Path.GetDirectoryName(path);
-                port = outlet;
+                expected.CheckedEdge();
+                var outlet=action(doc,expected,panel);
+                if(panel==null || outlet==null) return;
+                port=outlet;
                 panel.Display(outlet,true);
-                var view = app.ActiveView;
-                var p = outlet.Center;
-                var camera = view.Camera;
-                var screen = camera.ModelToViewSpace(app.TransientGeometry.CreatePoint(p.X,p.Y,p.Z));
-                if (screen.X<40 || screen.Y<40 || screen.X>view.Width-40 || screen.Y>view.Height-40)
+                var view=app.ActiveView;
+                var p=outlet.Center;
+                var camera=view.Camera;
+                var screen=camera.ModelToViewSpace(app.TransientGeometry.CreatePoint(p.X,p.Y,p.Z));
+                if(screen.X<40 || screen.Y<40 || screen.X>view.Width-40 || screen.Y>view.Height-40)
                 {
                     camera.Fit();
                     camera.ApplyWithoutTransition();
@@ -193,7 +213,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             }
             finally
             {
-                if (panel!=null && app.ActiveDocument==(_Document)doc)
+                if(panel!=null && app.ActiveDocument==(_Document)doc)
                 {
                     BeginInteraction(panel.Continuing);
                     Resume();
@@ -201,7 +221,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
                 else Finish(false);
             }
         }
-        catch (Exception ex)
+        catch(Exception ex)
         {
             Forms.MessageBox.Show(this,ex.Message,"Routing",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Warning);
         }
@@ -244,10 +264,13 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
                 panel.FlipRequested -= Flip;
                 panel.PreviewChanged -= Resume;
                 panel.CreateRequested -= Create;
+                panel.BrowseRequested -= Browse;
+                panel.PlaceRequested -= Place;
                 panel.Dispose();
             }
             panel = null;
             routeFolder = null;
+            catalog = null;
             port = null;
             selection = null;
             arrow = null;

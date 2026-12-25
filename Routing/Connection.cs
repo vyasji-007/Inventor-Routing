@@ -31,6 +31,7 @@ internal sealed class Connection
     internal readonly XYZ Center;
     internal readonly double SelectedDiameter;
     private readonly EdgeProxy edge;
+    private bool allowBoltHoles;
     internal XYZ Direction { get; private set; }
     internal bool OutwardKnown { get; private set; }
     internal bool Flipped { get; private set; }
@@ -51,7 +52,7 @@ internal sealed class Connection
         Flipped = !Flipped;
     }
 
-    internal static Connection Read(object selected)
+    internal static Connection Read(object selected,bool catalogEnd=false)
     {
         // The proxy already includes the full occurrence transform. Never apply it twice.
         if (selected is not EdgeProxy edge || edge.GeometryType != CurveTypeEnum.kCircleCurve ||
@@ -68,18 +69,30 @@ internal sealed class Connection
         }
         if (end == null || !end.SurfaceBody.IsSolid) return result;
 
+        result.allowBoltHoles=catalogEnd;
+        var outward=Normal(end);
+        if (outward.Length < 1e-10 || Math.Abs(result.Direction.Dot(outward.Unit())) < Alignment)
+            return result;
+        result.Direction=outward.Unit();
+        result.OutwardKnown=true;
+        if (TryAnnulus(end,catalogEnd,out var center,out double od,out double id) &&
+            (center-result.Center).Length <= DistanceTolerance &&
+            Math.Min(Math.Abs(od-result.SelectedDiameter),Math.Abs(id-result.SelectedDiameter))<=DistanceTolerance)
+        {
+            result.OD=od;
+            result.ID=id;
+        }
+        return result;
+    }
+
+    internal static XYZ Normal(Face end)
+    {
         // Sample inside the trimmed face. The circle centre is normally in empty space.
         var point = end.PointOnFace;
         double[] coordinates = {point.X,point.Y,point.Z};
         double[] normal = new double[3];
         end.Evaluator.GetNormalAtPoint(ref coordinates,ref normal);
-        var outward = new XYZ(normal[0],normal[1],normal[2]);
-        if (outward.Length < 1e-10 || Math.Abs(result.Direction.Dot(outward.Unit())) < Alignment)
-            return result;
-        result.Direction = outward.Unit();
-        result.OutwardKnown = true;
-        result.ReadAnnulus(end);
-        return result;
+        return new XYZ(normal[0],normal[1],normal[2]);
     }
 
     internal bool CanCreate => OutwardKnown && OD.HasValue && ID.HasValue;
@@ -87,7 +100,7 @@ internal sealed class Connection
     internal EdgeProxy CheckedEdge()
     {
         if (!CanCreate) throw new InvalidOperationException("Select a flat end with two concentric circular edges.");
-        var live = Read(edge);
+        var live = Read(edge,allowBoltHoles);
         if (Flipped) live.Flip();
         if (!live.CanCreate || (Center-live.Center).Length > DistanceTolerance ||
             (Direction-live.Direction).Length > DistanceTolerance ||
@@ -98,24 +111,31 @@ internal sealed class Connection
         return edge;
     }
 
-    private void ReadAnnulus(Face end)
+    internal static bool TryAnnulus(Face face,bool allowBoltHoles,out XYZ center,out double od,out double id)
     {
-        // Extra loops, split edges and eccentric openings have no unique OD/ID pair here.
-        if (end.EdgeLoops.Count != 2) return;
-        double outer = 0, inner = 0;
-        foreach (EdgeLoop loop in end.EdgeLoops)
+        center=default;
+        od=id=0;
+        if(face.SurfaceType!=SurfaceTypeEnum.kPlaneSurface || face.EdgeLoops.Count<2 ||
+           (!allowBoltHoles && face.EdgeLoops.Count!=2)) return false;
+        foreach(EdgeLoop loop in face.EdgeLoops)
         {
-            if (loop.Edges.Count != 1) return;
-            Edge rim = loop.Edges[1];
-            if (rim.GeometryType != CurveTypeEnum.kCircleCurve || rim.Geometry is not Circle c ||
-                (new XYZ(c.Center)-Center).Length > DistanceTolerance ||
-                Math.Abs(new XYZ(c.Normal).Dot(Direction)) < Alignment) return;
-            if (loop.IsOuterEdgeLoop) outer = c.Radius*2;
-            else inner = c.Radius*2;
+            if(!loop.IsOuterEdgeLoop) continue;
+            if(loop.Edges.Count!=1 || loop.Edges[1].Geometry is not Circle outer) return false;
+            center=new XYZ(outer.Center);
+            od=outer.Radius*2;
         }
-        if (inner <= 0 || outer-inner <= DistanceTolerance ||
-            Math.Min(Math.Abs(outer-SelectedDiameter),Math.Abs(inner-SelectedDiameter)) > DistanceTolerance) return;
-        OD = outer;
-        ID = inner;
+        foreach(EdgeLoop loop in face.EdgeLoops)
+        {
+            if(loop.IsOuterEdgeLoop) continue;
+            if(loop.Edges.Count!=1 || loop.Edges[1].Geometry is not Circle inner) return false;
+            if((new XYZ(inner.Center)-center).Length>DistanceTolerance)
+            {
+                if(allowBoltHoles) continue;
+                return false;
+            }
+            if(id>0) return false;
+            id=inner.Radius*2;
+        }
+        return id>0 && od-id>DistanceTolerance;
     }
 }

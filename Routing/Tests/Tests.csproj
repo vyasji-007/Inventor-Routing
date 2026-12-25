@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Connection.cs"/>
+    <Compile Include="..\CatalogMember.cs"/>
+    <Compile Include="..\ContentCatalog.cs"/>
     <Compile Include="..\RouteBuilder.cs"/>
     <Compile Include="..\Segment.cs"/>
     <Reference Include="UIAutomationClient" />

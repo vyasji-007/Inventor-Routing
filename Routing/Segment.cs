@@ -59,11 +59,15 @@ internal sealed class Segment
         Offset = eccentric ? Math.Abs(inlet.OD!.Value-OutletOD)/2 : 0;
         AngleRadians = angleRadians;
         Size = mm/10;
-        var z = inlet.Direction;
+        LocalX = Transverse(inlet.Direction,roll);
+    }
+
+    internal static XYZ Transverse(XYZ z,double roll)
+    {
         var reference = Math.Abs(z.Z)<0.999999 ? new XYZ(0,0,1) : new XYZ(1,0,0);
         var x = (reference-z*reference.Dot(z)).Unit();
         double a = (roll%360)*Math.PI/180;
-        LocalX = x*Math.Cos(a)+z.Cross(x)*Math.Sin(a);
+        return x*Math.Cos(a)+z.Cross(x)*Math.Sin(a);
     }
 
     internal XYZ ArcPoint(double radians) => Inlet.Center +

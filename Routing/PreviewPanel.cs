@@ -7,7 +7,7 @@ namespace Routing;
 
 internal sealed class PreviewPanel : Form
 {
-    private enum Step { Start, Next, Straight, Bend, Reducer }
+    private enum Step { Start, Next, Straight, Bend, Reducer, Member }
     private readonly Label outer, inner, message, dimension, rollLabel;
     private static readonly double[] PresetAngles = {22.5,30,45,60,90,135,180};
     private readonly Button[] angleButtons = new Button[PresetAngles.Length];
@@ -17,6 +17,13 @@ internal sealed class PreviewPanel : Form
     private readonly TextBox outletOD, outletID;
     private readonly Button reducer, concentric, eccentric;
     private bool isEccentric;
+    private readonly Button browse;
+    private readonly Label customLabel,memberName,inletLabel,exitLabel,memberNote;
+    private readonly ComboBox inlets,exits;
+    private CatalogMember? member;
+    internal event Action? BrowseRequested;
+    internal event Action<CatalogPlacement>? PlaceRequested;
+    internal CatalogPlacement? Placement { get; private set; }
     private readonly TextBox size,angle;
     private readonly NumericUpDown roll;
     private readonly Button secondary, primary, finish, rotate;
@@ -101,6 +108,30 @@ internal sealed class PreviewPanel : Form
             else if (step==Step.Next) ShowStep(Continuing ? Step.Bend : Step.Start);
             else ShowStep(Step.Next);
         });
+        // Open the modal picker after the button invocation returns to the event loop.
+        browse = ActionButton("Content Center",(_,_)=>BeginInvoke(new Action(()=>
+        {
+            if(!IsDisposed && step==Step.Next) BrowseRequested?.Invoke();
+        })));
+        browse.SetBounds(16,104,328,35);
+        customLabel = Caption("Custom/Fabricated",16,148,328,24);
+        customLabel.ForeColor = Accent;
+        memberName = Caption("",16,67,328,41);
+        memberName.AutoEllipsis=true;
+        memberName.Font = new Font(Font.FontFamily,9,FontStyle.Bold);
+        inletLabel = Caption("Matching inlet",16,108,328,21);
+        exitLabel = Caption("Continue from",16,166,328,21);
+        inlets = new ComboBox {AccessibleName="Matching inlet",DropDownStyle=ComboBoxStyle.DropDownList};
+        exits = new ComboBox {AccessibleName="Continue from",DropDownStyle=ComboBoxStyle.DropDownList};
+        inlets.SetBounds(16,130,328,28);
+        exits.SetBounds(16,188,328,28);
+        inlets.DropDownWidth=exits.DropDownWidth=445;
+        Controls.Add(inlets);
+        Controls.Add(exits);
+        memberNote = Caption("Orange rings mark the ends. The arrow shows the next routing direction.",16,266,328,40);
+        memberNote.Font = new Font(Font.FontFamily,9);
+        inlets.SelectedIndexChanged += (_,_)=>RefreshExits();
+        exits.SelectedIndexChanged += (_,_)=>UpdatePreview();
         finish = ActionButton("Finish",(_,_)=>Close());
         angle.TextChanged += (_,_)=>UpdateBend();
         size.TextChanged += (_,_)=>UpdatePreview();
@@ -130,10 +161,13 @@ internal sealed class PreviewPanel : Form
         updating = true;
         step = next;
         Preview = null;
+        Placement = null;
+        bool standard = step==Step.Member;
+        if(!standard) member=null;
         bool choice = step==Step.Next, bend = step==Step.Bend, straight = step==Step.Straight;
         bool reducing = step==Step.Reducer;
         int ScalePx(int n) => (int)Math.Round(n*DeviceDpi/96.0);
-        int row = ScalePx(reducing ? 305 : bend ? 273 : 116);
+        int row = ScalePx(reducing || standard ? 312 : choice ? 173 : bend ? 273 : 116);
         ClientSize = new Size(ScalePx(360),row+ScalePx(choice && Continuing ? 96 : 52));
         if (Visible)
         {
@@ -146,6 +180,10 @@ internal sealed class PreviewPanel : Form
         finish.SetBounds(ScalePx(16),row+ScalePx(44),ScalePx(328),ScalePx(37));
         rotate.SetBounds(ScalePx(235),ScalePx(229),ScalePx(109),ScalePx(32));
         finish.Visible = choice && Continuing;
+        browse.Visible = customLabel.Visible = choice;
+        memberName.Visible = inletLabel.Visible = exitLabel.Visible = standard;
+        memberNote.Visible = inlets.Visible = exits.Visible = standard;
+        message.Height = ScalePx(choice ? 35 : 44);
         reducer.Visible = choice;
         concentric.Visible = eccentric.Visible = reducing;
         outletODLabel.Visible = outletIDLabel.Visible = outletOD.Visible = outletID.Visible = reducing;
@@ -154,12 +192,12 @@ internal sealed class PreviewPanel : Form
         foreach (var button in angleButtons) button.Visible = bend;
         dimension.Top = ScalePx(reducing ? 112 : bend ? 155 : 76);
         size.Top = ScalePx(reducing ? 109 : bend ? 152 : 73);
-        rollLabel.Visible = roll.Visible = rotate.Visible = bend || reducing;
+        rollLabel.Visible = roll.Visible = rotate.Visible = bend || reducing || standard;
         dimension.Visible = size.Visible = straight || bend || reducing;
         message.Visible = step==Step.Start || choice;
         Text = "Routing — "+(choice ? (Continuing ? "Free end" : "First component") :
-            reducing ? "Reducer" : bend ? "Elbow" : straight ? "Straight" : "Start point");
-        primary.Text = choice ? "Straight" : reducing ? "Create reducer" :
+            standard ? "Content Center" : reducing ? "Reducer" : bend ? "Elbow" : straight ? "Straight" : "Start point");
+        primary.Text = standard ? "Place fitting" : choice ? "Straight" : reducing ? "Create reducer" :
             bend ? "Create elbow" : straight ? "Create Straight" : "Confirm direction";
         secondary.Text = choice && Continuing ? "Elbow" : step==Step.Start ? "Flip direction" : "Back";
         primary.Enabled = port?.CanCreate == true;
@@ -168,7 +206,17 @@ internal sealed class PreviewPanel : Form
         dimension.Text = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Length (mm)";
         size.AccessibleName = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Straight length (mm)";
         roll.Enabled = rotate.Enabled = true;
-        if (reducing)
+        if (standard)
+        {
+            memberName.Text=System.IO.Path.GetFileNameWithoutExtension(member!.FileName);
+            roll.Value=0;
+            inlets.Items.Clear();
+            foreach(var end in member.Ports)
+                if(end.Fits(port!)) inlets.Items.Add(end);
+            if(inlets.Items.Count!=0) inlets.SelectedIndex=0;
+            primary.Enabled=false;
+        }
+        else if (reducing)
         {
             isEccentric = false;
             size.Clear();
@@ -192,14 +240,46 @@ internal sealed class PreviewPanel : Form
         }
         else primary.Focus();
         updating = false;
-        if (reducing) SelectReducer(false);
+        if (standard) RefreshExits();
+        else if (reducing) SelectReducer(false);
         else if (bend) UpdateBend();
         else if (port!=null) PreviewChanged?.Invoke();
     }
 
+    internal void DisplayMember(CatalogMember selected)
+    {
+        member=selected;
+        ShowStep(Step.Member);
+    }
+
+    private void RefreshExits()
+    {
+        if(updating || step!=Step.Member || port==null || member==null || inlets.SelectedItem is not CatalogPort from) return;
+        updating=true;
+        exits.Items.Clear();
+        foreach(var to in member.Ports)
+        {
+            if(from==to) continue;
+            var plan=new CatalogPlacement(port,member,from,to,0);
+            exits.Items.Add(plan.Describe(to));
+        }
+        if(exits.Items.Count!=0) exits.SelectedIndex=0;
+        updating=false;
+        UpdatePreview();
+    }
+
     private void UpdatePreview()
     {
-        if (step==Step.Reducer) UpdateReducer();
+        if(updating) return;
+        if(step==Step.Member)
+        {
+            if(port==null || member==null || inlets.SelectedItem is not CatalogPort from || exits.SelectedIndex<0) return;
+            var outlet=member.Ports.FindAll(p=>p!=from)[exits.SelectedIndex];
+            Placement=new CatalogPlacement(port,member,from,outlet,(double)roll.Value);
+            primary.Enabled=true;
+            PreviewChanged?.Invoke();
+        }
+        else if (step==Step.Reducer) UpdateReducer();
         else UpdateBend();
     }
 
@@ -266,6 +346,11 @@ internal sealed class PreviewPanel : Form
     private void Advance()
     {
         if (port==null || !port.CanCreate) return;
+        if(step==Step.Member)
+        {
+            if(Placement!=null) PlaceRequested?.Invoke(Placement);
+            return;
+        }
         if (step==Step.Start) { ShowStep(Step.Next); return; }
         if (step==Step.Next) { ShowStep(Step.Straight); return; }
         if (step==Step.Reducer)
@@ -321,8 +406,8 @@ internal sealed class PreviewPanel : Form
     {
         if (port==null) return;
         message.Text = !port.CanCreate ? "Select an end with two concentric circular edges." :
-            step==Step.Next && !Continuing ? "Choose Straight or Reducer to start the route." :
+            step==Step.Next && !Continuing ? "Choose a fitting or start with a custom part." :
             port.Flipped ? "Flipped. Check clearance before placing." :
-            legend.Length>0 ? legend : Continuing ? "Continue from the free end or finish the route." : "Check the arrow, then confirm.";
+            legend.Length>0 ? legend : Continuing ? "Choose the next component or finish." : "Check the arrow, then confirm.";
     }
 }

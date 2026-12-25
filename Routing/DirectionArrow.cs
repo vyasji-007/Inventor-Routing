@@ -59,7 +59,22 @@ internal sealed class DirectionArrow
         }
     }
 
-    internal string Show(Connection port, View view,Segment? preview)
+    private void DrawCatalog(CatalogPlacement plan)
+    {
+        // Mark measured port planes only. The connecting lines are schematic.
+        foreach(var end in plan.Member.Ports)
+        {
+            var p=plan.Position(end.Center);
+            var n=plan.Rotate(end.Normal);
+            var x=Segment.Transverse(n,0);
+            var y=n.Cross(x);
+            XYZ Rim(int i) => p+(x*Math.Cos(i*Math.PI/24)+y*Math.Sin(i*Math.PI/24))*(end.OD/2);
+            for(int i=0;i<48;i++) Line(Rim(i),Rim(i+1));
+            if(end!=plan.Inlet) Line(plan.Source.Center,p);
+        }
+    }
+
+    internal string Show(Connection port, View view,Segment? preview,CatalogPlacement? catalog)
     {
         values.Clear();
         var camera = view.Camera;
@@ -67,8 +82,9 @@ internal sealed class DirectionArrow
         var eye = new XYZ(camera.Eye);
         var target = new XYZ(camera.Target);
         var forward = (target-eye).Unit();
-        var origin = preview?.End ?? port.Center;
-        var axis = preview?.OutletDirection ?? port.Direction;
+        var origin = catalog?.End ?? preview?.End ?? port.Center;
+        var axis = catalog?.Direction ?? preview?.OutletDirection ?? port.Direction;
+        if(catalog!=null) DrawCatalog(catalog);
         if (preview is { IsReducer: true }) DrawReducer(preview);
         if (preview is { IsElbow: true } bend)
         {

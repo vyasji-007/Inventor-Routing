@@ -25,11 +25,13 @@ internal static class Program
             app.SilentOperation=true;
             bool checkStartup=args.Contains("--startup");
             bool reducers=args.Contains("--reducers");
-            bool ui=args.Contains("--ui") || checkStartup || reducers;
+            bool ui=args.Contains("--ui") || checkStartup || reducers || args.Contains("--catalog-ui");
             if(checkStartup) app.SilentOperation=false;
             if (ui) app.Visible=true;
             var doc=(AssemblyDocument)app.Documents.Add(DocumentTypeEnum.kAssemblyDocumentObject,
                 app.FileManager.GetTemplateFile(DocumentTypeEnum.kAssemblyDocumentObject),ui);
+            if(args.Contains("--catalog-ui")) { CatalogTests.Panel(app,doc); return 0; }
+            if(args.Contains("--catalog")) { CatalogTests.Run(app,doc); return 0; }
             var tg=app.TransientGeometry;
             var transform=tg.CreateMatrix();
             transform.SetToRotation(Math.PI/2,tg.CreateVector(0,1,0),tg.CreatePoint());
@@ -172,7 +174,7 @@ internal static class Program
                     finally { System.IO.File.Delete(scratch); }
                 }
                 Check(plugin.Activated,"Routing did not load automatically.");
-                Check(plugin.Location.EndsWith("InventorRouting.Step5.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                Check(plugin.Location.EndsWith("InventorRouting.Step6.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
                 string folder = System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Session-"+Guid.NewGuid().ToString("N"))).FullName;
                 string file = Path.Combine(folder,"Test.iam");
                 Console.WriteLine("UI test "+folder);
