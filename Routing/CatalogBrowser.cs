@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -9,12 +10,16 @@ internal sealed class CatalogBrowser : RoutingWindow
 {
     private readonly ContentCatalog catalog;
     private readonly Connection source;
-    private readonly ComboBox category,standard;
+    private readonly ComboBox category,standard,libraryFilter;
     private readonly ListBox families,rows;
     private readonly TextBox familyFilter,rowFilter;
-    private readonly Label status,library;
+    private readonly Label status,library,scanStatus;
     private readonly Button inspect,load;
-    private CatalogFamily[] choices=Array.Empty<CatalogFamily>();
+    private readonly Timer monitor=new() { Interval=300 };
+    private readonly List<CatalogFamily> choices=new();
+    private readonly Queue<CatalogFamily> pending=new();
+    private bool indexed,resetting;
+    private int failed;
     private CatalogRow[] members=Array.Empty<CatalogRow>();
     internal CatalogMember? Selected { get; private set; }
 
@@ -41,14 +46,26 @@ internal sealed class CatalogBrowser : RoutingWindow
             Controls.Add(field);
             return field;
         }
-        Caption($"Connection    OD {source.OD*10:0.###} mm     ID {source.ID*10:0.###} mm",18,14,684).ForeColor=Color.FromArgb(0,95,123);
-        Caption("Category",18,46,180);
-        Caption("Standard organization",274,46,189);
-        Caption("Family or standard",472,46,230);
-        category=Input<ComboBox>("Category",18,70,245);
-        standard=Input<ComboBox>("Standard organization",274,70,187);
-        category.DropDownStyle=standard.DropDownStyle=ComboBoxStyle.DropDownList;
-        familyFilter=Input<TextBox>("Find family",472,70,230);
+        Caption($"OD {source.OD*10:0.###} mm    ID {source.ID*10:0.###} mm",18,12,287).ForeColor=Color.FromArgb(0,95,123);
+        scanStatus=Caption("",305,12,397);
+        scanStatus.TextAlign=ContentAlignment.TopRight;
+        ComboBox Filter(string caption,int x,int width,string all)
+        {
+            Caption(caption,x,43,width);
+            var combo=Input<ComboBox>(caption,x,69,width);
+            combo.DropDownStyle=ComboBoxStyle.DropDownList;
+            combo.DropDownWidth=520;
+            combo.Items.Add(all);
+            combo.SelectedIndex=0;
+            combo.Enabled=false;
+            combo.SelectedIndexChanged+=FilterChanged;
+            return combo;
+        }
+        libraryFilter=Filter("Library",18,156,"All libraries");
+        category=Filter("Category",183,184,"Choose category");
+        standard=Filter("Organization",376,130,"All standards");
+        Caption("Family or standard",515,43,187);
+        familyFilter=Input<TextBox>("Find family",515,69,187);
         families=Input<ListBox>("Fitting families",18,109,684,128);
         families.IntegralHeight=false;
         families.Height=128;
@@ -74,22 +91,150 @@ internal sealed class CatalogBrowser : RoutingWindow
         inspect.BackColor=Color.FromArgb(0,95,123);
         inspect.ForeColor=Color.White;
         inspect.FlatStyle=FlatStyle.Flat;
-        foreach(var node in catalog.Categories)
-            category.Items.Add(node.DisplayName);
-        category.SelectedIndexChanged+=(_,_)=>Run(LoadCategory);
-        standard.SelectedIndexChanged+=(_,_)=>FilterFamilies();
-        familyFilter.TextChanged+=(_,_)=>FilterFamilies();
-        families.SelectedIndexChanged+=(_,_)=>Run(ResetRows);
+        familyFilter.TextChanged+=(_,_)=>Run(FilterFamilies);
+        families.SelectedIndexChanged+=FamilyChanged;
         load.Click+=(_,_)=>Run(LoadRows);
         families.DoubleClick+=(_,_)=>Run(LoadRows);
         rowFilter.TextChanged+=(_,_)=>FilterRows();
         rows.SelectedIndexChanged+=(_,_)=>inspect.Enabled=rows.SelectedItem!=null;
-        inspect.Click+=(_,_)=>Run(Inspect);
-        rows.DoubleClick+=(_,_)=>Run(Inspect);
-        CaptureLayout(720,720,800);
+        // Return to the Inventor message loop before opening a nested modal dialog.
+        void RequestInspection(object? sender,EventArgs e)
+        {
+            if(rows.SelectedItem is not CatalogRow selected) return;
+            BeginInvoke(new Action(()=>{
+                if(!IsDisposed && rows.SelectedItem==selected) Run(Inspect);
+            }));
+        }
+        inspect.Click+=RequestInspection;
+        rows.DoubleClick+=RequestInspection;
+        familyFilter.Enabled=load.Enabled=inspect.Enabled=false;
+        CaptureLayout(720,760,880);
         FitPage(587);
-        int preferred=catalog.Categories.FindIndex(n=>n.InternalName==ContentCatalog.Elbows);
-        category.SelectedIndex=Math.Max(0,preferred);
+        monitor.Tick+=(_,_)=>Run(UpdateIndex);
+        Shown+=(_,_)=>{ monitor.Start(); Run(UpdateIndex); };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if(disposing) monitor.Dispose();
+        base.Dispose(disposing);
+    }
+
+    private static void Fill(ComboBox box,IEnumerable<string> values)
+    {
+        box.BeginUpdate();
+        try
+        {
+            while(box.Items.Count>1) box.Items.RemoveAt(box.Items.Count-1);
+            box.Items.AddRange(values.Where(v=>v.Length>0).Distinct().OrderBy(v=>v).ToArray());
+            box.SelectedIndex=0;
+            box.Enabled=box.Items.Count>1;
+        }
+        finally { box.EndUpdate(); }
+    }
+
+    private static string? Value(ComboBox box) => box.SelectedIndex>0 ? box.Text : null;
+
+    private void FilterChanged(object? sender,EventArgs args)
+    {
+        if(resetting || !indexed) return;
+        Run(()=>{
+            if(sender==standard) { FilterFamilies(); return; }
+            resetting=true;
+            try
+            {
+                if(sender==libraryFilter) LoadCategories();
+                LoadCategory();
+            }
+            finally { resetting=false; }
+        });
+    }
+
+    private void LoadCategories()
+    {
+        var lib=Value(libraryFilter);
+        Fill(category,catalog.Families.Where(f=>lib==null || f.Library==lib).Select(f=>f.Category));
+        int last=category.Items.IndexOf(catalog.LastCategory ?? "");
+        if(last>0) category.SelectedIndex=last;
+        else if(category.Items.Count==2) category.SelectedIndex=1;
+    }
+
+    private void UpdateIndex()
+    {
+        if(indexed) { ReadDetails(); return; }
+        var index=catalog.Families;
+        if(!catalog.Complete)
+        {
+            scanStatus.Text=$"Scanning Content Center…  {index.Count:N0} families";
+            return;
+        }
+        monitor.Stop();
+        Fill(libraryFilter,index.Select(f=>f.Library));
+        LoadCategories();
+        scanStatus.Text=$"{libraryFilter.Items.Count-1} libraries   ·   {category.Items.Count-1} categories   ·   {index.Count:N0} families";
+        if(catalog.Skipped>0 || catalog.Error!=null)
+        {
+            scanStatus.ForeColor=Color.Firebrick;
+            scanStatus.Text=$"Partial results. Skipped {catalog.Skipped}. "+catalog.Error;
+        }
+        indexed=true;
+        LoadCategory();
+        if(index.Count==0) status.Text="No available families. Check the active project's library configuration and access.";
+    }
+
+    private void LoadCategory()
+    {
+        monitor.Stop();
+        pending.Clear();
+        choices.Clear();
+        failed=0;
+        standard.Enabled=familyFilter.Enabled=false;
+        familyFilter.Clear();
+        families.Items.Clear();
+        ResetRows();
+        var path=Value(category);
+        catalog.LastCategory=path;
+        if(path==null)
+        {
+            Fill(standard,Array.Empty<string>());
+            status.Text="Choose a category to load its families.";
+            return;
+        }
+        var lib=Value(libraryFilter);
+        foreach(var family in catalog.Families)
+            if(family.Category==path && (lib==null || family.Library==lib)) pending.Enqueue(family);
+        monitor.Interval=20;
+        ReadDetails();
+    }
+
+    private void ReadDetails()
+    {
+        monitor.Stop();
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        while(pending.Count>0 && clock.ElapsedMilliseconds<50)
+        {
+            var family=pending.Dequeue();
+            try
+            {
+                _=family.Name;
+                _=family.Standard;
+                _=family.Organization;
+                choices.Add(family);
+            }
+            catch(System.Runtime.InteropServices.COMException) { failed++; }
+        }
+        if(pending.Count>0)
+        {
+            status.Text=$"Loading family details…  {pending.Count:N0} remaining";
+            monitor.Start();
+            return;
+        }
+        choices.Sort((a,b)=>StringComparer.CurrentCultureIgnoreCase.Compare(a.Name,b.Name));
+        resetting=true;
+        try { Fill(standard,choices.Select(f=>f.Organization)); }
+        finally { resetting=false; }
+        familyFilter.Enabled=true;
+        FilterFamilies();
     }
 
     protected override void Expand(Control control,Rectangle rect,int extra,ref int top,ref int height)
@@ -108,31 +253,35 @@ internal sealed class CatalogBrowser : RoutingWindow
         finally { UseWaitCursor=false; }
     }
 
-    private void LoadCategory()
-    {
-        choices=Array.Empty<CatalogFamily>();
-        standard.Items.Clear();
-        FilterFamilies();
-        choices=catalog.Families(catalog.Categories[category.SelectedIndex]);
-        standard.Items.Add("All standards");
-        foreach(string name in choices.Select(f=>f.Organization).Where(s=>!string.IsNullOrEmpty(s)).Distinct().OrderBy(s=>s))
-            standard.Items.Add(name);
-        familyFilter.Clear();
-        standard.SelectedIndex=0;
-    }
-
-    private static bool Match(string text,TextBox field) =>
-        text.IndexOf(field.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0;
-
     private void FilterFamilies()
     {
-        families.Items.Clear();
-        ResetRows();
-        families.Items.AddRange(choices.Where(f=>(standard.SelectedIndex<=0 || f.Organization==standard.Text)
-            && Match(f.Name+" "+f.Organization,familyFilter)).ToArray());
-        if(families.Items.Count==1) families.SelectedIndex=0;
-        else status.Text=$"{families.Items.Count} families. Select one and choose Show sizes.";
+        string? lib=Value(libraryFilter),path=Value(category),org=Value(standard);
+        string query=familyFilter.Text.Trim();
+        var found=choices.Where(f=>f.Matches(lib,path,org,query)).ToArray();
+        var selected=families.SelectedItem as CatalogFamily;
+        int previous=selected==null ? -1 : Array.IndexOf(found,selected);
+        families.BeginUpdate();
+        families.SelectedIndexChanged-=FamilyChanged;
+        try
+        {
+            families.Items.Clear();
+            families.Items.AddRange(found);
+            if(previous>=0) families.SelectedIndex=previous;
+            else if(found.Length==1) families.SelectedIndex=0;
+        }
+        finally
+        {
+            families.SelectedIndexChanged+=FamilyChanged;
+            families.EndUpdate();
+        }
+        if(previous<0)
+        {
+            ResetRows();
+            if(families.SelectedItem==null) status.Text=$"{found.Length:N0} families. Select one and choose Show sizes."+(failed>0 ? $" Skipped {failed} unavailable families." : "");
+        }
     }
+
+    private void FamilyChanged(object? sender,EventArgs e) => Run(ResetRows);
 
     private void ResetRows()
     {
@@ -143,9 +292,9 @@ internal sealed class CatalogBrowser : RoutingWindow
         library.Text="";
         status.ForeColor=ForeColor;
         if(families.SelectedItem is not CatalogFamily f) return;
-        library.Text=f.Standard+"   ·   "+f.Library;
+        library.Text=f.Standard+"   ·   "+f.Library+"   ·   "+f.Category;
         load.Enabled=true;
-        status.Text="Choose Show sizes to load the family table.";
+        status.Text=f.Family.IsCustom ? "Custom family. Choose a size, enter parameters and save a new IPT." : "Choose Show sizes to load the family table.";
     }
 
     private void LoadRows()
@@ -160,16 +309,32 @@ internal sealed class CatalogBrowser : RoutingWindow
     {
         rows.Items.Clear();
         inspect.Enabled=false;
-        rows.Items.AddRange(members.Where(r=>Match(r.ToString(),rowFilter)).ToArray());
+        var terms=rowFilter.Text.Trim().Split(new[]{';'},StringSplitOptions.RemoveEmptyEntries);
+        rows.Items.AddRange(members.Where(r=>terms.All(t=>r.ToString().IndexOf(t.Trim(),StringComparison.OrdinalIgnoreCase)>=0)).ToArray());
         if(rows.Items.Count==1) rows.SelectedIndex=0;
         status.ForeColor=ForeColor;
-        status.Text=$"{rows.Items.Count} members. Check ports retrieves the standard IPT in the Content Center cache. Verify the specification and end treatment before placement.";
+        status.Text=$"{rows.Items.Count} members. Separate search terms with a semicolon. Verify the specification and end treatment before placement.";
     }
 
     private void Inspect()
     {
         if(rows.SelectedItem is not CatalogRow choice) return;
-        var member=catalog.Inspect(choice);
+        MemberInput[]? fields=null;
+        string? path=null;
+        if(choice.Row.Parent.IsCustom)
+        {
+            fields=MemberInput.For(choice.Row);
+            using var parameters=new MemberParameters(fields);
+            if(parameters.ShowDialog(this)!=DialogResult.OK) return;
+            using var picker=new SaveFileDialog {
+                Title="Save new custom member",Filter="Inventor part (*.ipt)|*.ipt",
+                DefaultExt="ipt",RestoreDirectory=true,OverwritePrompt=false,
+                FileName="Custom-001.ipt"
+            };
+            if(picker.ShowDialog(this)!=DialogResult.OK) return;
+            path=picker.FileName;
+        }
+        var member=catalog.Inspect(choice,path,fields);
         if(!member.Ports.Any(p=>p.Fits(source)))
         {
             status.ForeColor=Color.Firebrick;

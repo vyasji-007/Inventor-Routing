@@ -1,4 +1,4 @@
-# Routing for Inventor 2026 — Case 2.0, Step 6.1
+# Routing for Inventor 2026 — Case 2.0, Step 6.2
 
 Drag an edge or corner of the Routing panel or Content Center browser to resize it. Routing keeps your chosen width as you move between steps. Increase the browser height to show more families and member rows.
 
@@ -12,17 +12,18 @@ Drag an edge or corner of the Routing panel or Content Center browser to resize 
 
 ## Content Center
 
-1. In **Content Center**, select the fitting category. The browser lists the current project's elbow, reducer, tee and flange families and their subcategories. If no families are available, check the active project's library configuration. The add-in does not install libraries or change project settings.
-2. Filter by standard organization or search the family name. For example, look for ASME B16.5 under ANSI, or type DIN 2605. Select the family and choose **Show sizes**.
-3. Filter the displayed table by designation, size or material. Select a row and choose **Check ports**. Inventor creates or reuses the standard IPT in its configured member cache. Checking can leave a cached IPT even when you cancel. Existing members are not refreshed or modified by the command.
-4. Confirm the **Matching inlet**, select **Continue from**, and set **Roll**. For a tee, choose the branch or through outlet. The orange rings and lines are schematic. The arrow identifies the selected exit. Check the member's specification, material, orientation and mating faces before choosing **Place fitting**.
-5. Save the assembly to retain the member reference. Make sure the same referenced files are available on any other machine opening the assembly. The release ZIP contains no library data or member IPTs.
+1. **Route Start** begins reading the category tree exposed by the active Inventor project. After confirming direction, open **Content Center**. The count covers libraries with visible families. If content is missing, check project library configuration and any required server connection. Routing does not change these settings.
+2. Optionally narrow **Library**, then choose a full **Category** path. Routing loads that category’s family details in small batches. Filter by **Organization** and search the family name or standard. Families and opened size tables are cached for this route. Finish and restart Routing after a library change.
+3. Choose **Show sizes**. Search displayed key, mapped, designation, material and custom fields. Use a semicolon to combine terms, for example `21.3;Steel`. Suppressed rows are excluded. Select a row and choose **Check ports**.
+4. Standard members use Inventor’s configured cache without refreshing existing files. For custom families, check the family inputs in the units shown, then choose a new IPT file. Inventor generates the part before port inspection. The IPT remains on disk if placement is cancelled or no port matches. A custom member is a separate part. It does not retain the standard member link.
+5. Confirm the **Matching inlet**, select **Continue from**, and set **Roll**. For a tee, choose the branch or through outlet. Orange rings show candidate ends and the arrow identifies the selected exit. Verify the specification, end treatment and mating faces before **Place fitting**.
+6. Save the assembly to retain the member reference. Make sure the same referenced files are available on any other machine opening the assembly. The release ZIP contains no library data or member IPTs.
 
 ### Supported connections
 
-The add-in checks that the measured OD and ID match the source within 0.0001 mm. It uses the member's work points and collinear axes to verify circular ends on flat faces. A supported member must have one solid and at least two verifiable ports. Only those ports are offered. Bolt holes do not count as an inlet or an outlet. The selected member stays a standard Content Center occurrence. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
+The add-in checks that the measured OD and ID match the source within 0.0001 mm. A member must have a single solid and at least two flat ends bounded by concentric full circles. Routing prefers ends with a matching work point and axis. When fewer than two are available it also lists candidates from the solid geometry, marked **geometry**. Check them carefully. Shoulders and recesses can have the same shape. Off-center bolt holes are excluded. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
 
-Use this workflow for face-to-face connections. Matching diameters alone cannot establish a compatible standard, pressure rating, thread, seal, flange bolt pattern or engagement depth. Socket insertion, threaded engagement, gasket allowance, interference checks, automatic fitting substitution in completed routes and families requiring custom parameters are outside this release. Split or spline-shaped rims may have no recognized port. For example, use **Custom/Fabricated → Reducer → Eccentric** if a DIN 2616 member has spline-shaped bores.
+Use this workflow for face-to-face connections. Matching diameters alone cannot establish a compatible standard, pressure rating, thread, seal, flange bolt pattern or engagement depth. Socket insertion, threaded engagement, gasket allowance, interference checks and automatic fitting substitution in completed routes are outside this release. Split or spline-shaped rims may have no recognized port. For example, use **Custom/Fabricated → Reducer → Eccentric** if a DIN 2616 member has spline-shaped bores.
 
 ### Example
 
@@ -54,8 +55,8 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Step 6.1 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Step 6.2 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## Tests
 
-Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.
+Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. Use --custom to verify family inputs, geometry-only connections, placement and reopening. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.

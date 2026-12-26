@@ -10,39 +10,57 @@ internal sealed class CatalogPort
     internal readonly XYZ Center,Normal;
     internal readonly double OD,ID;
     internal readonly int Axis,Number;
+    internal bool FromGeometry => Axis==0;
     internal CatalogPort(XYZ point,XYZ normal,double od,double id,int axis,int number)
     {
         Center=point; Normal=normal; OD=od; ID=id; Axis=axis; Number=number;
     }
     internal bool Fits(Connection port) => port.CanCreate &&
         Math.Abs(OD-port.OD!.Value)<1e-5 && Math.Abs(ID-port.ID!.Value)<1e-5;
-    public override string ToString() => $"Port {Number}   ·   OD {OD*10:0.###}   ID {ID*10:0.###} mm";
+    public override string ToString() => $"Port {Number}{(FromGeometry ? " (geometry)" : "")}   ·   OD {OD*10:0.###}   ID {ID*10:0.###} mm";
 }
 
 internal sealed class CatalogMember
 {
     internal string FileName { get; }
     internal List<CatalogPort> Ports { get; }=new();
-    internal CatalogMember(string file,PartComponentDefinition def)
+    internal bool IsCustom { get; }
+    internal CatalogMember(string file,PartComponentDefinition def,bool custom=false)
     {
         FileName=file;
-        if(!def.IsContentMember || def.SurfaceBodies.Count!=1 || !def.SurfaceBodies[1].IsSolid)
+        IsCustom=custom;
+        if((!custom && !def.IsContentMember) || def.SurfaceBodies.Count!=1 || !def.SurfaceBodies[1].IsSolid)
             throw new InvalidOperationException("Choose a single-solid Content Center member.");
-        // Only use a work point backed by an axis and a measured annular face.
-        // Do not infer connection order from localized work feature names.
-        var points=def.WorkPoints.Cast<WorkPoint>().Skip(1).Select(p=>new XYZ(p.Point)).ToArray();
-        var lines=def.WorkAxes.Cast<WorkAxis>().Skip(3).Select(a=>a.Line).ToArray();
+        // Preserve native indices even when a work feature is suppressed or unavailable.
+        var candidates=new List<CatalogPort>();
+        var points=def.WorkPoints;
+        var axes=def.WorkAxes;
         foreach(Face face in def.SurfaceBodies[1].Faces)
         {
             if(!Connection.TryAnnulus(face,true,out var center,out var od,out var id)) continue;
-            int point=Array.FindIndex(points,p=>(center-p).Length<1e-5);
-            if(point<0) continue;
+            if(candidates.Any(p=>(p.Center-center).Length<1e-5)) continue;
             var normal=Connection.Normal(face).Unit();
-            int axis=Array.FindIndex(lines,l=>Math.Abs(new XYZ(l.Direction).Dot(normal))>0.999999 &&
-                (center-new XYZ(l.RootPoint)).Cross(normal).Length<1e-5);
-            if(axis<0 || Ports.Any(p=>(p.Center-center).Length<1e-5)) continue;
-            Ports.Add(new CatalogPort(center,normal,od,id,axis+4,point+1));
+            int point=0,axis=0;
+            for(int i=2;i<=points.Count;i++)
+            {
+                try { if((new XYZ(points[i].Point)-center).Length<1e-5) { point=i; break; } }
+                catch(System.Runtime.InteropServices.COMException) { continue; }
+            }
+            for(int i=4;point>0 && i<=axes.Count;i++)
+            {
+                try
+                {
+                    var line=axes[i].Line;
+                    if(Math.Abs(new XYZ(line.Direction).Dot(normal))>0.999999 &&
+                        (center-new XYZ(line.RootPoint)).Cross(normal).Length<1e-5) { axis=i; break; }
+                }
+                catch(System.Runtime.InteropServices.COMException) { continue; }
+            }
+            candidates.Add(new CatalogPort(center,normal,od,id,axis,point>0 ? point-1 : points.Count+candidates.Count));
         }
+        // Prefer authored connections. Expose unmarked annuli only when those cannot form a route.
+        var authored=candidates.Where(p=>!p.FromGeometry).ToList();
+        Ports.AddRange(authored.Count>=2 ? authored : candidates);
         Ports.Sort((a,b)=>a.Number.CompareTo(b.Number));
         if(Ports.Count<2)
             throw new InvalidOperationException("Fewer than two verifiable circular ends. Choose another member or Custom/Fabricated.");

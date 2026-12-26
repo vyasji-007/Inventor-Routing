@@ -3,8 +3,8 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
     <UseWindowsForms>true</UseWindowsForms>
-    <AssemblyName>InventorRouting.Step6.1</AssemblyName>
-    <Version>2.0.6</Version>
+    <AssemblyName>InventorRouting.Step6.2</AssemblyName>
+    <Version>2.0.7</Version>
     <PathMap>$(MSBuildProjectDirectory)=/Routing</PathMap>
     <Nullable>enable</Nullable>
     <InventorBin Condition="'$(InventorBin)' == ''">$(ProgramW6432)\Autodesk\Inventor 2026\Bin</InventorBin>

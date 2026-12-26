@@ -235,11 +235,12 @@ internal sealed class RouteBuilder
         try
         {
             var part=def.Occurrences.Add(plan.Member.FileName,plan.Transform(tg));
-            if(part.Definition is not PartComponentDefinition definition || !definition.IsContentMember)
+            if(part.Definition is not PartComponentDefinition definition ||
+                (!plan.Member.IsCustom && !definition.IsContentMember))
                 throw new InvalidOperationException("The inserted part is not a standard Content Center member.");
             var start=RimAt(part,port.Center,port.SelectedDiameter);
             var insert=def.Constraints.AddInsertConstraint(source,start,!port.Flipped,0.0);
-            var turn=OrientFitting(def,source.ContainingOccurrence,part,plan.Inlet.Axis);
+            var turn=OrientFitting(def,source.ContainingOccurrence,part,plan.Inlet.Axis,start);
             if(!assembly.Update2(false) || insert.HealthStatus!=HealthStatusEnum.kUpToDateHealth ||
                 turn.HealthStatus!=HealthStatusEnum.kUpToDateHealth)
                 throw new InvalidOperationException("Inventor could not constrain this fitting.");
@@ -264,7 +265,7 @@ internal sealed class RouteBuilder
     // LockRotation would align circular seams and discard the selected roll.
     // Measure the angle about the fitting's actual inlet axis, which need not be local Z.
     private static AngleConstraint OrientFitting(AssemblyComponentDefinition def, ComponentOccurrence previous,
-        ComponentOccurrence fitting, int normalIndex)
+        ComponentOccurrence fitting, int normalIndex,Edge? inlet=null)
     {
         WorkAxisProxy Axis(ComponentOccurrence occurrence,int index)
         {
@@ -272,8 +273,24 @@ internal sealed class RouteBuilder
             occurrence.CreateGeometryProxy(axes[index],out object proxy);
             return (WorkAxisProxy)proxy;
         }
-        var normal = Axis(fitting,normalIndex);
-        var n=new XYZ(normal.Line.Direction);
+        object normal;
+        XYZ n;
+        if(normalIndex>0)
+        {
+            var axis=Axis(fitting,normalIndex);
+            normal=axis;
+            n=new XYZ(axis.Line.Direction);
+        }
+        else
+        {
+            // A planar inlet is a valid Inventor angle-constraint reference vector.
+            Face? reference=null;
+            foreach(Face face in inlet!.Faces)
+                if(face.SurfaceType==SurfaceTypeEnum.kPlaneSurface) reference=face;
+            if(reference==null) throw new InvalidOperationException("The inlet plane is unavailable.");
+            normal=reference;
+            n=Connection.Normal(reference).Unit();
+        }
         WorkAxisProxy Transverse(ComponentOccurrence part,int preferred)
         {
             var best=Axis(part,preferred);

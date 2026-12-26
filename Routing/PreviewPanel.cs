@@ -253,6 +253,9 @@ internal sealed class PreviewPanel : RoutingWindow
     internal void DisplayMember(CatalogMember selected)
     {
         member=selected;
+        memberNote.Text=selected.Ports.Exists(p=>p.FromGeometry)
+            ? "Check the marked ends before placing. Geometry can also identify shoulders or recesses."
+            : "Orange rings mark the ends. The arrow shows the next routing direction.";
         ShowStep(Step.Member);
     }
 

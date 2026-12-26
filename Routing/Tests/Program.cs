@@ -31,6 +31,7 @@ internal static class Program
             var doc=(AssemblyDocument)app.Documents.Add(DocumentTypeEnum.kAssemblyDocumentObject,
                 app.FileManager.GetTemplateFile(DocumentTypeEnum.kAssemblyDocumentObject),ui);
             if(args.Contains("--catalog-ui")) { CatalogTests.Panel(app,doc); return 0; }
+            if(args.Contains("--custom")) { CatalogTests.Custom(app,doc); return 0; }
             if(args.Contains("--catalog")) { CatalogTests.Run(app,doc); return 0; }
             var tg=app.TransientGeometry;
             var transform=tg.CreateMatrix();
@@ -174,7 +175,7 @@ internal static class Program
                     finally { System.IO.File.Delete(scratch); }
                 }
                 Check(plugin.Activated,"Routing did not load automatically.");
-                Check(plugin.Location.EndsWith("InventorRouting.Step6.1.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                Check(plugin.Location.EndsWith("InventorRouting.Step6.2.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
                 string folder = System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Session-"+Guid.NewGuid().ToString("N"))).FullName;
                 string file = Path.Combine(folder,"Test.iam");
                 Console.WriteLine("UI test "+folder);
