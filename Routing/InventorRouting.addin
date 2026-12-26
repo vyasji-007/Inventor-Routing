@@ -2,12 +2,12 @@
   <ClassId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClassId>
   <ClientId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClientId>
   <DisplayName>Routing</DisplayName>
-  <Description>Routing 1.2 — On-demand Content Center indexing and OD-only routing.</Description>
+  <Description>Routing 1.3 — Assembly editing, rerouting, parameter expressions and OD warnings.</Description>
   <Assembly>InventorRouting.dll</Assembly>
   <SupportedSoftwareVersionGreaterThan>29..</SupportedSoftwareVersionGreaterThan>
   <LoadAutomatically>1</LoadAutomatically>
   <LoadBehavior>0</LoadBehavior>
   <UserUnloadable>1</UserUnloadable>
   <Hidden>0</Hidden>
-  <UserInterfaceVersion>2</UserInterfaceVersion>
+  <UserInterfaceVersion>3</UserInterfaceVersion>
 </Addin>

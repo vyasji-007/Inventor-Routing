@@ -38,8 +38,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private void Register()
     {
-        command = app.CommandManager.ControlDefinitions.AddButtonDefinition(
-            "Route Start","Routing.Start",CommandTypesEnum.kShapeEditCmdType,Client,
+        command = Button("Route Start","Start",
             "Use Content Center or Custom/Fabricated parts and continue from each free end.");
         command.OnExecute += Start;
         RegisterEditors();
@@ -63,27 +62,31 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         foreach (RibbonPanel item in tab.RibbonPanels)
             if (item.InternalName == PanelName) { group = item; break; }
         group ??= tab.RibbonPanels.Add("Routing",PanelName,Client);
-        foreach(var button in new[]{command,editPart,changeSize,insertInline})
+        foreach(var button in new[]{command,editPart,changeSize,insertInline,reroute})
         {
             bool present=false;
             foreach(CommandControl item in group.CommandControls)
                 if(item.InternalName==button.InternalName) { present=true; break; }
-            if(!present) group.CommandControls.AddButton(button,false,true);
+            if(!present) group.CommandControls.AddButton(button,button==command,true);
         }
     }
 
-    private void Start(NameValueMap context)
+    private void Start(NameValueMap context) => StartRun(null,null);
+
+    private void StartRun(RouteRun? existing,Connection? start)
     {
-        if (interaction != null || stopping || creating) return;
+        if (interaction != null || stopping || (creating && existing==null)) return;
         try
         {
             if (app.ActiveDocument is not AssemblyDocument doc || app.ActiveEditDocument != app.ActiveDocument)
                 throw new InvalidOperationException("Start Routing from the top-level assembly.");
             var set = doc.SelectSet;
             object? previous = set.Count==1 ? set[1] : null;
-            BeginInteraction(false);
+            run=existing;
+            port=start;
+            BeginInteraction(existing!=null);
             if (interaction==null) return;
-            panel = new PreviewPanel();
+            panel = new PreviewPanel(new Expressions(doc));
             panel.FlipRequested += Flip;
             panel.PreviewChanged += Resume;
             panel.CreateRequested += Create;
@@ -95,7 +98,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             panel.Left = Math.Max(area.Left,Math.Min(area.Right,app.Left+app.Width)-panel.Width-36);
             panel.Top = Math.Max(area.Top,Math.Min(area.Bottom-panel.Height,app.Top+190));
             panel.Show(this);
-            if (previous != null) Inspect(previous,app.ActiveView);
+            if(start!=null) { panel.Display(start,true); Resume(); }
+            else if (previous != null) Inspect(previous,app.ActiveView);
         }
         catch (Exception ex)
         {
@@ -144,7 +148,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private void Draw(View view)
     {
         if (interaction == null || port == null || panel == null || stopping) return;
-        arrow ??= new DirectionArrow(interaction.InteractionGraphics);
+        arrow ??= new DirectionArrow(interaction.InteractionGraphics,run?.Frame);
         panel.Legend(arrow.Show(port,view,panel.Preview,panel.Placement));
     }
 
@@ -254,7 +258,9 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 var view=app.ActiveView;
                 var p=outlet.Center;
                 var camera=view.Camera;
-                var screen=camera.ModelToViewSpace(app.TransientGeometry.CreatePoint(p.X,p.Y,p.Z));
+                var world=app.TransientGeometry.CreatePoint(p.X,p.Y,p.Z);
+                if(run?.Frame is Matrix frame) world.TransformBy(frame);
+                var screen=camera.ModelToViewSpace(world);
                 if(screen.X<40 || screen.Y<40 || screen.X>view.Width-40 || screen.Y>view.Height-40)
                 {
                     camera.Fit();

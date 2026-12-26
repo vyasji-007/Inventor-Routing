@@ -12,8 +12,10 @@ internal sealed class RouteDialog : Form
     private readonly TableLayoutPanel layout=new() { Dock=DockStyle.Fill,ColumnCount=1,AutoScroll=true,Padding=new Padding(12) };
     private readonly Button apply=new() {Text="Apply",AutoSize=true,DialogResult=DialogResult.OK};
 
-    internal RouteDialog(string title,int height=224)
+    private readonly Expressions fx;
+    internal RouteDialog(Inventor.AssemblyDocument top,string title,int height=224)
     {
+        fx=new Expressions(top);
         Text="Routing — "+title;
         StartPosition=FormStartPosition.CenterParent;
         ShowInTaskbar=MinimizeBox=false;
@@ -43,16 +45,33 @@ internal sealed class RouteDialog : Form
 
     private void Caption(string text) => Add(new Label {AutoSize=true,Text=text,UseMnemonic=false});
 
-    internal TextBox Measure(string label,double value)
+    internal int Choose(System.Windows.Forms.IWin32Window owner,string prompt,string[] names,bool confirm=false)
     {
-        Caption(label);
-        return Add(new TextBox {AccessibleName=label,Text=value.ToString("G15",CultureInfo.CurrentCulture),MaxLength=32});
+        Caption(prompt);
+        var list=Add(new ListBox {HorizontalScrollbar=true,IntegralHeight=false},true);
+        list.Items.AddRange(names);
+        apply.Text=confirm ? "Continue" : "Edit";
+        apply.Enabled=confirm;
+        if(confirm) list.SelectionMode=SelectionMode.None;
+        else
+        {
+            list.SelectedIndexChanged+=(_,_)=>apply.Enabled=list.SelectedIndex>=0;
+            list.DoubleClick+=(_,_)=>apply.PerformClick();
+        }
+        return ShowDialog(owner)==DialogResult.OK ? (confirm ? 0 : list.SelectedIndex) : -1;
     }
 
-    internal static double Positive(TextBox field)
+    internal TextBox Measure(string label,double value)
     {
-        if(double.TryParse(field.Text.Trim().Replace(',','.'),NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture,out double value) && double.IsFinite(value) && value>0) return value;
+        Caption(label+"    ·    F2  fx");
+        var field=Add(new TextBox {AccessibleName=label,Text=value.ToString("G15",CultureInfo.CurrentCulture)});
+        fx.Attach(field);
+        return field;
+    }
+
+    internal double Positive(TextBox field,string units="mm")
+    {
+        if(fx.Try(field.Text,units,out var value) && value>0) return value;
         throw new ArgumentException("Enter a positive number for "+field.AccessibleName+".");
     }
 
@@ -79,21 +98,30 @@ internal sealed class RouteDialog : Form
         return ShowDialog(owner)==DialogResult.OK ? list.SelectedItem as CatalogRow : null;
     }
 
-    internal CatalogPlacement? Insert(IWin32Window owner,Connection source,CatalogMember member)
+    internal CatalogPlacement? Insert(IWin32Window owner,Connection source,CatalogMember member,Connection downstream)
     {
         Caption(System.IO.Path.GetFileName(member.FileName));
         Caption("Inlet • select the mating end");
         var inlet=Add(new ComboBox {AccessibleName="Inlet",DropDownStyle=ComboBoxStyle.DropDownList});
-        Caption("Outlet • same OD and axis as the existing Straight");
+        Caption("Outlet • opposite, on the same axis");
         var outlet=Add(new ComboBox {AccessibleName="Outlet",DropDownStyle=ComboBoxStyle.DropDownList});
         inlet.DropDownWidth=outlet.DropDownWidth=700;
-        Caption("Roll (degrees)");
-        var roll=Add(new NumericUpDown {Minimum=-360,Maximum=360,DecimalPlaces=2,Increment=15});
-        Caption("Downstream components will move by the face-to-face distance.");
+        var roll=Measure("Roll (degrees)",0);
+        var warning=Add(new Label {AutoSize=true,Padding=new Padding(5)});
+        void Warn()
+        {
+            if(inlet.SelectedItem is not CatalogPort a || outlet.SelectedItem is not CatalogPort b) return;
+            bool mismatch=!a.Fits(source) || !b.Fits(downstream);
+            warning.BackColor=mismatch ? Color.FromArgb(255,220,128) : SystemColors.Control;
+            warning.ForeColor=mismatch ? Color.DarkRed : SystemColors.ControlText;
+            warning.Text=mismatch ? $"OD MISMATCH (mm)   {source.OD*10:0.###} → {a.OD*10:0.###}   |   {b.OD*10:0.###} → {downstream.OD*10:0.###}" :
+                "Downstream components move by the face-to-face distance.";
+            apply.Text=mismatch ? "Insert anyway" : "Apply";
+        }
         bool Pair(CatalogPort from,CatalogPort to)
         {
             var delta=to.Center-from.Center;
-            return to.Fits(source) && (to.Normal+from.Normal).Length<1e-5 &&
+            return (to.Normal+from.Normal).Length<1e-5 &&
                 delta.Dot(to.Normal)>1e-5 && delta.Cross(to.Normal).Length<1e-5;
         }
         inlet.SelectedIndexChanged+=(_,_)=>{
@@ -103,13 +131,14 @@ internal sealed class RouteDialog : Form
             if(outlet.Items.Count==1) outlet.SelectedIndex=0;
             apply.Enabled=outlet.SelectedIndex>=0;
         };
-        outlet.SelectedIndexChanged+=(_,_)=>apply.Enabled=outlet.SelectedIndex>=0;
-        inlet.Items.AddRange(member.Ports.Where(p=>p.Fits(source) && member.Ports.Any(to=>Pair(p,to))).ToArray());
+        outlet.SelectedIndexChanged+=(_,_)=>{ apply.Enabled=outlet.SelectedIndex>=0; Warn(); };
+        inlet.Items.AddRange(member.Ports.Where(p=>member.Ports.Any(to=>Pair(p,to))).OrderByDescending(p=>p.Fits(source)).ToArray());
         if(inlet.Items.Count==0)
-            throw new InvalidOperationException("Insert Inline needs two matching, opposite ports on the same axis.");
+            throw new InvalidOperationException("Insert Inline needs two opposite ports on the same axis.");
         inlet.SelectedIndex=0;
         if(ShowDialog(owner)!=DialogResult.OK) return null;
+        if(!fx.Try(roll.Text,"deg",out var rotation) || Math.Abs(rotation)>360) throw new ArgumentException("Invalid roll expression.");
         return new CatalogPlacement(source,member,(CatalogPort)inlet.SelectedItem!,
-            (CatalogPort)outlet.SelectedItem!,(double)roll.Value);
+            (CatalogPort)outlet.SelectedItem!,rotation);
     }
 }

@@ -4,8 +4,8 @@
     <PlatformTarget>x64</PlatformTarget>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>InventorRouting</AssemblyName>
-    <Version>1.2.0</Version>
-    <Product>Routing 1.2</Product>
+    <Version>1.3.0</Version>
+    <Product>Routing 1.3</Product>
     <AnalysisModeSecurity>All</AnalysisModeSecurity>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildProjectDirectory)=/Routing</PathMap>

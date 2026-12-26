@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
 using Inventor;
 using Path=System.IO.Path;
 
@@ -34,6 +36,26 @@ internal static class RouteInfo
         }
     }
 
+    internal static string[] Tail(string start,IEnumerable<(string From,string To)> links)
+    {
+        var edges=links.ToArray();
+        if(edges.GroupBy(e=>e.From).Any(g=>g.Count()!=1) || edges.GroupBy(e=>e.To).Any(g=>g.Count()!=1))
+            throw new InvalidOperationException("Cannot trim a branched route.");
+        var next=edges.ToDictionary(e=>e.From,e=>e.To);
+        var heads=next.Keys.Except(next.Values).ToArray();
+        var chain=new List<string>();
+        if(heads.Length==1)
+        {
+            var current=heads[0];
+            chain.Add(current);
+            while(next.TryGetValue(current,out var target)) chain.Add(current=target);
+        }
+        int index=chain.IndexOf(start);
+        if(chain.Count!=edges.Length+1 || index<0 || index==chain.Count-1)
+            throw new InvalidOperationException("Select the last part to keep in a connected route with a downstream fitting or Straight.");
+        return chain.Skip(index+1).ToArray();
+    }
+
     internal static void MarkAssembly(AssemblyDocument doc) =>
         doc.AttributeSets.Add(Tag).Add("Version",ValueTypeEnum.kIntegerType,1);
 }
@@ -48,6 +70,22 @@ internal sealed class RouteRun : IDisposable
     private AssemblyDocument? route;
     private ComponentOccurrence? instance;
     private bool updateFailed;
+
+    private Action? trim;
+    private readonly string? originalVersion;
+    internal Matrix? Frame { get; }
+
+    internal RouteRun(Application app,AssemblyDocument parent,AssemblyDocument existing,ComponentOccurrence owner,Action trim)
+    {
+        this.app=app;
+        this.parent=parent;
+        file=existing.FullFileName;
+        route=existing;
+        instance=owner;
+        Frame=owner.Transformation.Copy();
+        this.trim=trim;
+        originalVersion=existing.ComponentDefinition.ModelGeometryVersion;
+    }
 
     internal RouteRun(Application app,AssemblyDocument parent,string file)
     {
@@ -69,20 +107,24 @@ internal sealed class RouteRun : IDisposable
     internal Connection Add(Segment segment)
     {
         string path=RouteBuilder.NextPath(Path.GetDirectoryName(file)!,segment.Prefix);
-        return Append(segment.Inlet,(doc,first)=>new RouteBuilder(app).Create(doc,segment,path,first));
+        return Append(segment.Inlet,segment.Inlet.OD!.Value,(doc,first)=>new RouteBuilder(app,trim).Create(doc,segment,path,first));
     }
 
     internal Connection Add(CatalogPlacement plan) =>
-        Append(plan.Source,(doc,first)=>new RouteBuilder(app).PlaceCatalog(doc,plan,first));
+        Append(plan.Source,plan.Inlet.OD,(doc,first)=>new RouteBuilder(app,trim).PlaceCatalog(doc,plan,first));
 
-    private Connection Append(Connection source,Func<AssemblyDocument,bool,Connection> place)
+    private Connection Append(Connection source,double inletOD,Func<AssemblyDocument,bool,Connection> place)
     {
         if(!parent.IsModifiable || (parent.RequiresUpdate && !parent.Update2(false)))
             throw new InvalidOperationException("Update the parent assembly and check edit access.");
         if(route!=null)
         {
             CheckFrame();
-            return place(route,false);
+            if(trim!=null && (route.Dirty || route.ComponentDefinition.ModelGeometryVersion!=originalVersion))
+                throw new InvalidOperationException("Route changed. Restart Reroute From.");
+            var result=place(route,false);
+            trim=null;
+            return result;
         }
 
         var type=DocumentTypeEnum.kAssemblyDocumentObject;
@@ -93,7 +135,7 @@ internal sealed class RouteRun : IDisposable
             if(def.Occurrences.Count!=0) throw new InvalidOperationException("Use an empty assembly template.");
             RouteInfo.MarkAssembly(doc);
             var outlet=place(doc,true);
-            var inlet=RouteBuilder.RimAt(def.Occurrences[1],source.Center,source.OD!.Value,source.Direction*(-1));
+            var inlet=RouteBuilder.RimAt(def.Occurrences[1],source.Center,inletOD,source.Direction*(-1));
             CadPath.NewFile(file,".iam");
             doc.SaveAs(file,false);
             var top=parent.ComponentDefinition;
@@ -127,7 +169,7 @@ internal sealed class RouteRun : IDisposable
         var transform=instance.Transformation;
         for(int i=1;i<=3;i++)
             for(int j=1;j<=4;j++)
-                if(Math.Abs(transform.Cell[i,j]-(i==j ? 1d : 0d))>1e-5)
+                if(Math.Abs(transform.Cell[i,j]-(Frame==null ? (i==j ? 1d : 0d) : Frame.Cell[i,j]))>1e-5)
                     throw new InvalidOperationException("The route moved relative to its starting position. Finish and select the current outlet.");
     }
 
@@ -145,7 +187,7 @@ internal sealed class RouteRun : IDisposable
     public void Dispose()
     {
         if(route==null) return;
-        try { if(!updateFailed && route.Dirty) Update(true); }
-        finally { route.ReleaseReference(); route=null; }
+        try { if(trim==null && !updateFailed && route.Dirty) Update(true); }
+        finally { if(Frame==null) route.ReleaseReference(); route=null; }
     }
 }

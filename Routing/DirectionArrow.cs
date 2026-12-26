@@ -10,9 +10,10 @@ internal sealed class DirectionArrow
     private readonly InteractionGraphics graphics;
     private readonly GraphicsCoordinateSet coordinates;
     private readonly GraphicsNode node;
+    private readonly Matrix? inverse;
     private readonly List<double> values = new();
 
-    internal DirectionArrow(InteractionGraphics graphics)
+    internal DirectionArrow(InteractionGraphics graphics,Inventor.Matrix? frame=null)
     {
         this.graphics = graphics;
         var data = graphics.GraphicsDataSets;
@@ -20,6 +21,12 @@ internal sealed class DirectionArrow
         var colors = data.CreateColorSet(2);
         colors.Add(1,255,110,12);
         node = graphics.OverlayClientGraphics.AddNode(1);
+        if(frame!=null)
+        {
+            node.Transformation=frame;
+            inverse=frame.Copy();
+            inverse.Invert();
+        }
         node.Selectable = false;
         var lines = node.AddLineGraphics();
         lines.CoordinateSet = coordinates;
@@ -79,8 +86,17 @@ internal sealed class DirectionArrow
         values.Clear();
         var camera = view.Camera;
         camera.GetExtents(out _,out double height);
-        var eye = new XYZ(camera.Eye);
-        var target = new XYZ(camera.Target);
+        var eyePosition=camera.Eye;
+        var targetPosition=camera.Target;
+        var cameraUp=camera.UpVector;
+        if(inverse!=null)
+        {
+            eyePosition.TransformBy(inverse);
+            targetPosition.TransformBy(inverse);
+            cameraUp.TransformBy(inverse);
+        }
+        var eye=new XYZ(eyePosition);
+        var target=new XYZ(targetPosition);
         var forward = (target-eye).Unit();
         var origin = catalog?.End ?? preview?.End ?? port.Center;
         var axis = catalog?.Direction ?? preview?.OutletDirection ?? port.Direction;
@@ -109,7 +125,7 @@ internal sealed class DirectionArrow
         if (transverse.Length < 0.12)
         {
             // Looking down the axis: dot points towards the viewer, cross points away.
-            var right = forward.Cross(new XYZ(camera.UpVector)).Unit();
+            var right = forward.Cross(new XYZ(cameraUp)).Unit();
             var up = right.Cross(forward).Unit();
             XYZ OnCircle(double a) => origin + (right*Math.Cos(a)+up*Math.Sin(a))*(pixel*17);
             for (int i=0;i<40;i++)

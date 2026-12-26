@@ -121,12 +121,8 @@ internal static class CatalogTests
         string folder=System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Catalog-"+Guid.NewGuid().ToString("N"))).FullName;
         string file=Path.Combine(folder,"Catalog.iam");
         var end=Seed(elbow,1);
-        try
-        {
-            var mismatch=new CatalogPlacement(end,flange,flange.Ports[0],flange.Ports[1],0);
-            throw new Exception("Diameter mismatch was accepted.");
-        }
-        catch(InvalidOperationException) { }
+        var mismatch=new CatalogPlacement(end,flange,flange.Ports[0],flange.Ports[1],0);
+        Check(!mismatch.Inlet.Fits(end),"Expected mismatched preview.");
         Check(asm.Occurrences.Count==1,"Mismatch changed the assembly.");
         end=Add(end,elbow,0,1,90);
         end=Add(end,tee,0,2,37);
@@ -297,7 +293,7 @@ internal static class CatalogTests
         ((SelectionItemPattern)row.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
         Click(browser,"Check ports");
         Check(panel.Current.BoundingRectangle.Width==panelWidth,"Width reset on fitting selection.");
-        foreach(var label in new[]{"Matching inlet","Continue from","Roll (degrees)","Place fitting"})
+        foreach(var label in new[]{"Inlet","Continue from","Roll (degrees)","Place fitting"})
         {
             var field=Find(panel,label).Current;
             Check(!field.IsOffscreen && panel.Current.BoundingRectangle.Contains(field.BoundingRectangle),label+" clipped.");

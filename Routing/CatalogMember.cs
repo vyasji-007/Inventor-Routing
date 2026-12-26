@@ -76,8 +76,8 @@ internal sealed class CatalogMember
                 foreach(ComponentOccurrence occurrence in assembly.ComponentDefinition.Occurrences)
                     foreach(var body in RouteBuilder.Bodies(occurrence)) Measure(body);
             }
-            if(!item.Ports.Any(p=>p.Fits(source) && item.Ports.Any(q=>(q.Center-p.Center).Length>1e-5)))
-                throw new InvalidOperationException("Choose a component with two flat circular ports and a matching inlet OD.");
+            if(!item.Ports.Any(p=>item.Ports.Any(q=>(q.Center-p.Center).Length>1e-5)))
+                throw new InvalidOperationException("Choose a component with two distinct flat circular ports.");
             return item;
         }
         finally { doc.ReleaseReference(); }
@@ -147,8 +147,8 @@ internal sealed class CatalogPlacement
     internal CatalogPlacement(Connection source,CatalogMember member,CatalogPort inlet,CatalogPort outlet,double roll)
     {
         if(!member.Ports.Contains(inlet) || !member.Ports.Contains(outlet) ||
-            (inlet.Center-outlet.Center).Length<=1e-5 || !inlet.Fits(source))
-            throw new InvalidOperationException("Choose a matching inlet and a separate outlet.");
+            (inlet.Center-outlet.Center).Length<=1e-5 || !source.CanCreate)
+            throw new InvalidOperationException("Choose an inlet and a separate outlet.");
         if(double.IsNaN(roll) || double.IsInfinity(roll)) throw new ArgumentOutOfRangeException(nameof(roll));
         Member=member; Inlet=inlet; Outlet=outlet; Source=source;
         localZ=inlet.Normal*(-1);

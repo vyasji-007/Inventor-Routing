@@ -1,6 +1,14 @@
-# Routing 1.2 for Autodesk Inventor
+# Routing 1.3 for Autodesk Inventor
 
 Drag an edge or corner of the Routing panel or Content Center browser to resize it. Routing keeps your chosen width as you move between steps. Increase the browser height to show more families and member rows.
+
+## Editing and rerouting from the main assembly
+
+- Double-click a routed Straight, elbow, reducer or Content Center part to edit it. If Inventor selects the whole route and cannot identify a single part, choose the part from the list.
+- Enter arithmetic such as `(800+120)/2` in numeric fields. Use **fx** or **F2** in dimension fields to insert a main assembly parameter, for example `RunLength / 2`. Use **fx Parameter** for numeric custom member values. Include units where needed, for example `RunLength + 25 mm`. Routing applies the evaluated value when you place or edit a component. Later parameter changes do not update placed components automatically.
+- Matching inlets appear first. Check the amber **OD MISMATCH** warning before using **Place anyway** or **Insert anyway**. A placement override does not resize either end or verify fabrication suitability.
+- Save and update the assembly. Select the last part to keep and choose **Reroute From**. Review the downstream list and choose **Continue**. Selecting part 6 in a ten-part chain keeps 1–6. Placing the first replacement removes occurrences 7–10 from the same IAM. Finish before placement to cancel. The original component files remain on disk.
+- Rerouting requires a single connected unbranched route with identifiable Routing components and a zero-gap outlet. It checks for shared occurrences and other open referencing assemblies. Verify that other closed assemblies do not reuse the IAM before modifying it.
 
 ## Create a connected run
 
@@ -14,17 +22,17 @@ The first placement creates a new route IAM beside the saved parent assembly. Fo
 
 ## Valves and instruments
 
-- During routing, choose **Custom component** to reference an existing IPT or IAM. Select a matching inlet, continuation port and roll. Check the orange preview before **Place component**. Geometry coordinates are in the component’s local frame. Internal shoulders and nested assembly interfaces can also appear. Verify that both ports are external. A component needs two distinct annular ends and its inlet must match the source OD.
-- On a completed route, select the **Straight** immediately upstream of the joint. Choose **Insert Inline** and select a component with matching coaxial, opposed ports. Choose its orientation and apply. Downstream parts move by its face-to-face length. The command requires a single outgoing zero-gap insert connection. It does not cut the middle of a Straight or shorten adjacent parts.
+- During routing, choose **Custom component** to reference an existing IPT or IAM. Select the inlet, continuation port and roll. Check the orange preview before **Place component**. Geometry coordinates are in the component’s local frame. Internal shoulders and nested assembly interfaces can also appear. Verify that both ports are external. A component needs two distinct annular ends.
+- On a completed route, select the **Straight** immediately upstream of the joint. Choose **Insert Inline** and select a component with coaxial, opposed ports. Choose its orientation and apply. Downstream parts move by its face-to-face length. The command requires a single outgoing zero-gap insert connection. It does not cut the middle of a Straight or shorten adjacent parts.
 - Reference files stay in their original locations. Keep those files and all assembly dependencies available in the active project.
 
 ## Edit a completed route
 
-Expand the route assembly in the browser. Double-click a generated Straight or reducer to edit its length, or an elbow to edit its radius and angle. **Edit Route Part** also accepts an individual component selection. Use the browser when a graphics click selects the entire assembly. Changes to a shared IPT affect all references to it. Review the result and save the edited documents.
+Double-click a generated Straight or reducer to edit its length, or an elbow to edit its radius and angle. **Edit Route Part** also accepts an individual component selection. Changes to a shared IPT affect all references to it. Review the result and save the edited documents.
 
 Double-click a routed Content Center occurrence or choose **Change Size**. Search for a row in the original family. For a custom family, provide the parameters and choose a new file. The change applies to the selected occurrence in the route. Adjacent diameters stay unchanged. Check each mating connection and the member specification before saving.
 
-These editors identify components by attributes written by Routing 1.2, Routing 1.1, Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
+These editors identify components by attributes written by Routing 1.3, Routing 1.2, Routing 1.1, Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
 
 ## Content Center
 
@@ -32,12 +40,12 @@ These editors identify components by attributes written by Routing 1.2, Routing 
 2. Optionally narrow **Library**, then choose a full **Category** path. Routing loads that category’s family details in small batches. Filter by **Organization** and search the family name or standard. The browser retains three recent categories and lets Windows reclaim unused row lists. Choose **Refresh libraries** after changing Vault content or if the browser shows old entries. Routing stores category paths, identifiers, counts and library names under `%LOCALAPPDATA%\InventorRouting\Index-v1`. The index lasts up to 24 hours and is keyed to the configured project, library settings, Inventor version and language. Vault and desktop families are retrieved through the active Inventor project. No credentials or CAD files are copied into the index.
 3. Choose **Show sizes**. Search displayed key, mapped, designation, material and custom fields. Use a semicolon to combine terms, for example `21.3;Steel`. Suppressed rows are excluded. Select a row and choose **Check ports**.
 4. Standard members use Inventor’s configured cache without refreshing existing files. For custom families, check the family inputs in the units shown, then choose a new IPT file. Inventor generates the part before port inspection. The IPT remains on disk if placement is cancelled or no port matches. A custom member is a separate part. It does not retain the standard member link.
-5. Confirm the **Matching inlet**, select **Continue from**, and set **Roll**. For a tee, choose the branch or through outlet. Orange rings show candidate ends and the arrow identifies the selected exit. Verify the specification, end treatment and mating faces before **Place fitting**.
+5. Confirm the **Inlet**, select **Continue from**, and set **Roll**. For a tee, choose the branch or through outlet. Orange rings show candidate ends and the arrow identifies the selected exit. Verify the specification, end treatment and mating faces before **Place fitting**.
 6. Save the assembly to retain the member reference. Make sure the same referenced files are available on any other machine opening the assembly. The release ZIP contains no library data or member IPTs.
 
 ### Supported connections
 
-Only the measured OD must match the source within 0.0001 mm. ID and wall thickness can differ. A 42.4 mm OD valve with a 37.2 mm ID accepts the 42.4 mm end of a 42.4 × 21.3 mm reducer. Routing uses the measured outlet dimensions for the next part. Check bore transitions and end preparation separately. A member must have a single solid and at least two flat ends bounded by concentric full circles. Routing prefers ends with a matching work point and axis. When fewer than two are available it also lists candidates from the solid geometry, marked **geometry**. Check them carefully. Shoulders and recesses can have the same shape. Off-center bolt holes are excluded. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
+OD comparisons use a tolerance of 0.0001 mm. ID and wall thickness can differ. A 42.4 mm OD valve with a 37.2 mm ID accepts the 42.4 mm end of a 42.4 × 21.3 mm reducer. Routing uses the measured outlet dimensions for the next part. Check bore transitions and end preparation separately. A member must have a single solid and at least two flat ends bounded by concentric full circles. Routing prefers ends with a matching work point and axis. When fewer than two are available it also lists candidates from the solid geometry, marked **geometry**. Check them carefully. Shoulders and recesses can have the same shape. Off-center bolt holes are excluded. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
 
 Use this workflow for face-to-face connections. Matching diameters alone cannot establish a compatible standard, pressure rating, thread, seal, flange bolt pattern or engagement depth. Socket insertion, threaded engagement, gasket allowance, interference checks and automatic fitting substitution in completed routes are outside this release. Split or spline-shaped rims may have no recognized port. For example, use **Custom/Fabricated → Reducer → Eccentric** if a DIN 2616 member has spline-shaped bores.
 
@@ -71,7 +79,7 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Routing 1.2 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. The host UI and API were not tested for 1.2. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Routing 1.3 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. The host UI and API were not tested for 1.3. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## File handling
 

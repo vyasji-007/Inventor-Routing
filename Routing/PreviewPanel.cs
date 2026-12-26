@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Globalization;
 using System.Windows.Forms;
 
@@ -29,12 +30,16 @@ internal sealed class PreviewPanel : RoutingWindow
     internal event Action<CatalogPlacement>? PlaceRequested;
     internal CatalogPlacement? Placement { get; private set; }
     private readonly TextBox size,angle;
-    private readonly NumericUpDown roll;
+    private readonly TextBox roll;
+    private readonly Expressions fx;
+    private TextBox? lastField;
+    private readonly Button parameterButton;
+    private string memberHint="";
     private readonly Button secondary, primary, finish, rotate;
     private Step step;
     private Connection? port;
     private string lastLength = "", lastRadius = "", lastAngle = "90";
-    private decimal lastRoll;
+    private string lastRoll="0";
     private bool updating;
     private static readonly Color Ink = Color.FromArgb(24,46,62);
     private static readonly Color Accent = Color.FromArgb(0,95,123);
@@ -44,8 +49,9 @@ internal sealed class PreviewPanel : RoutingWindow
     internal bool Continuing { get; private set; }
     internal Segment? Preview { get; private set; }
 
-    internal PreviewPanel()
+    internal PreviewPanel(Expressions fx)
     {
+        this.fx=fx;
         Text = "Routing — Start point";
         ForeColor = Ink;
         BackColor = Color.White;
@@ -54,9 +60,9 @@ internal sealed class PreviewPanel : RoutingWindow
         StartPosition = FormStartPosition.Manual;
         KeyPreview = true;
         Caption("OD",16,12,155,21).ForeColor = Accent;
-        Caption("ID",188,12,155,21).ForeColor = Accent;
+        Caption("ID",188,12,108,21).ForeColor = Accent;
         outer = Caption("—",14,31,170,34);
-        inner = Caption("—",186,31,170,34);
+        inner = Caption("—",186,31,116,34);
         outer.Font = inner.Font = new Font(Font.FontFamily,14,FontStyle.Bold);
         message = Caption("",16,68,328,44);
         message.Font = new Font(Font.FontFamily,9);
@@ -79,8 +85,7 @@ internal sealed class PreviewPanel : RoutingWindow
         longRadius.SetBounds(184,185,160,32);
         size = new TextBox {Location=new Point(198,73),Width=146,MaxLength=16};
         rollLabel = Caption("Roll (°)",16,235,90,26);
-        roll = new NumericUpDown {AccessibleName="Roll (degrees)",Location=new Point(115,232),
-            Width=110,Minimum=-360,Maximum=360,Increment=15,DecimalPlaces=2};
+        roll = new TextBox {AccessibleName="Roll (degrees)",Location=new Point(115,232),Width=110,Text="0"};
         Controls.Add(size);
         Controls.Add(roll);
         reducer = ActionButton("Reducer",(_,_)=>ShowStep(Step.Reducer));
@@ -98,7 +103,7 @@ internal sealed class PreviewPanel : RoutingWindow
         reducerNote.Font = new Font(Font.FontFamily,9);
         outletOD.TextChanged += (_,_)=>UpdateReducer();
         outletID.TextChanged += (_,_)=>UpdateReducer();
-        rotate = ActionButton("+90°",(_,_)=>roll.Value=(roll.Value+90)%360);
+        rotate = ActionButton("+90°",(_,_)=>{ if(ReadRoll(out var r)) roll.Text=((r+90)%360).ToString(CultureInfo.CurrentCulture); });
         primary = ActionButton("",(_,_)=>Advance());
         primary.BackColor = Accent;
         primary.ForeColor = Color.White;
@@ -128,9 +133,9 @@ internal sealed class PreviewPanel : RoutingWindow
         memberName = Caption("",16,67,328,41);
         memberName.AutoEllipsis=true;
         memberName.Font = new Font(Font.FontFamily,9,FontStyle.Bold);
-        inletLabel = Caption("Matching inlet",16,108,328,21);
+        inletLabel = Caption("Inlet",16,108,328,21);
         exitLabel = Caption("Continue from",16,166,328,21);
-        inlets = new ComboBox {AccessibleName="Matching inlet",DropDownStyle=ComboBoxStyle.DropDownList};
+        inlets = new ComboBox {AccessibleName="Inlet",DropDownStyle=ComboBoxStyle.DropDownList};
         exits = new ComboBox {AccessibleName="Continue from",DropDownStyle=ComboBoxStyle.DropDownList};
         inlets.SetBounds(16,130,328,28);
         exits.SetBounds(16,188,328,28);
@@ -144,9 +149,19 @@ internal sealed class PreviewPanel : RoutingWindow
         finish = ActionButton("Finish",(_,_)=>Close());
         angle.TextChanged += (_,_)=>UpdateBend();
         size.TextChanged += (_,_)=>UpdatePreview();
-        roll.ValueChanged += (_,_)=>UpdatePreview();
+        roll.TextChanged += (_,_)=>UpdatePreview();
         AcceptButton = primary;
         KeyDown += (_,e)=> { if (e.KeyCode==Keys.Escape) { e.SuppressKeyPress=true; Close(); } };
+        foreach(var input in new[]{size,angle,roll,outletOD,outletID}) fx.Attach(input);
+        var parameter=ActionButton("fx",(_,_)=>{
+            var field=new[]{size,angle,outletOD,outletID,roll}.FirstOrDefault(b=>b.Visible && b.Enabled && b==lastField)
+                ?? new[]{angle,size,roll}.FirstOrDefault(b=>b.Visible && b.Enabled);
+            if(field!=null) fx.Pick(field);
+        });
+        parameter.AccessibleName="Insert assembly parameter";
+        parameter.SetBounds(302,12,42,32);
+        parameterButton=parameter;
+        foreach(var field in new[]{size,angle,roll,outletOD,outletID}) field.Enter+=(_,_)=>lastField=field;
         CaptureLayout(360,404,448);
         ResetPreview("Select a circular edge on a flat, hollow end.");
     }
@@ -224,15 +239,16 @@ internal sealed class PreviewPanel : RoutingWindow
         dimension.ForeColor = Ink;
         dimension.Text = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Length (mm)";
         size.AccessibleName = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Straight length (mm)";
+        parameterButton.Visible=straight || reducing || bend || standard;
         roll.Enabled = rotate.Enabled = true;
         FitPage(row+(choice && Continuing ? 96 : 52));
         if (standard)
         {
             memberName.Text=System.IO.Path.GetFileNameWithoutExtension(member!.FileName);
-            roll.Value=0;
+            roll.Text="0";
             inlets.Items.Clear();
-            foreach(var end in member.Ports)
-                if(end.Fits(port!)) inlets.Items.Add(end);
+            foreach(var end in member.Ports.OrderByDescending(p=>p.Fits(port!)))
+                inlets.Items.Add(end);
             if(inlets.Items.Count!=0) inlets.SelectedIndex=0;
             primary.Enabled=false;
         }
@@ -242,7 +258,7 @@ internal sealed class PreviewPanel : RoutingWindow
             size.Clear();
             outletOD.Clear();
             outletID.Clear();
-            roll.Value = 0;
+            roll.Text = "0";
             size.Focus();
         }
         else if (bend || straight)
@@ -252,7 +268,7 @@ internal sealed class PreviewPanel : RoutingWindow
             {
                 if (size.Text.Length==0) SetRadius(1.5);
                 angle.Text = lastAngle;
-                roll.Value = lastRoll;
+                roll.Text = lastRoll;
             }
             var field = bend ? angle : size;
             field.Focus();
@@ -269,7 +285,7 @@ internal sealed class PreviewPanel : RoutingWindow
     internal void DisplayMember(CatalogMember selected)
     {
         member=selected;
-        memberNote.Text=selected.Ports.Exists(p=>p.FromGeometry)
+        memberHint=selected.Ports.Exists(p=>p.FromGeometry)
             ? "Check the marked ends before placing. Geometry can also identify shoulders or recesses."
             : "Orange rings mark the ends. The arrow shows the next routing direction.";
         ShowStep(Step.Member);
@@ -278,6 +294,11 @@ internal sealed class PreviewPanel : RoutingWindow
     private void RefreshExits()
     {
         if(updating || step!=Step.Member || port==null || member==null || inlets.SelectedItem is not CatalogPort from) return;
+        bool mismatch=!from.Fits(port);
+        memberNote.BackColor=mismatch ? Color.FromArgb(255,220,128) : Color.White;
+        memberNote.ForeColor=mismatch ? Color.DarkRed : Ink;
+        memberNote.Text=mismatch ? $"OD MISMATCH   {Mm(port.OD)} → {Mm(from.OD)}. Check the joint before placing." : memberHint;
+        primary.Text=mismatch ? "Place anyway" : member.FamilyId==null ? "Place component" : "Place fitting";
         updating=true;
         exits.Items.Clear();
         foreach(var to in member.Ports)
@@ -296,10 +317,12 @@ internal sealed class PreviewPanel : RoutingWindow
         if(updating) return;
         if(step==Step.Member)
         {
+            Placement=null;
+            primary.Enabled=false;
             if(port==null || member==null || inlets.SelectedItem is not CatalogPort from || exits.SelectedIndex<0) return;
             var outlet=member.Ports.FindAll(p=>(p.Center-from.Center).Length>1e-5)[exits.SelectedIndex];
-            Placement=new CatalogPlacement(port,member,from,outlet,(double)roll.Value);
-            primary.Enabled=true;
+            primary.Enabled=ReadRoll(out double rotation);
+            Placement=primary.Enabled ? new CatalogPlacement(port,member,from,outlet,rotation) : null;
             PreviewChanged?.Invoke();
         }
         else if (step==Step.Reducer) UpdateReducer();
@@ -322,8 +345,9 @@ internal sealed class PreviewPanel : RoutingWindow
         ReadPositive(outletOD,out double od);
         ReadPositive(outletID,out double id);
         var error = Segment.ReducerError(port,length,od,id);
+        if(!ReadRoll(out double rotation)) error="Check the roll expression.";
         primary.Enabled = error==null;
-        Preview = error==null ? Segment.Reducer(port,length,od,id,isEccentric,(double)roll.Value) : null;
+        Preview = error==null ? Segment.Reducer(port,length,od,id,isEccentric,rotation) : null;
         bool incomplete = size.TextLength==0 || outletOD.TextLength==0 || outletID.TextLength==0;
         reducerNote.ForeColor = error==null ? Accent : incomplete ? Ink : Color.Firebrick;
         reducerNote.Text = incomplete ? "Enter axial length and both outlet diameters." :
@@ -337,9 +361,20 @@ internal sealed class PreviewPanel : RoutingWindow
             size.Text = (diameter*10*factor).ToString("0.#########",CultureInfo.CurrentCulture);
     }
 
-    private static bool ReadPositive(TextBox box,out double number) =>
-        double.TryParse(box.Text.Trim().Replace(',','.'),NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture,out number) && number>0 && !double.IsInfinity(number);
+    private bool ReadPositive(TextBox box,out double number)
+    {
+        if(fx.Try(box.Text,box==angle ? "deg" : "mm",out number) && number>0) return true;
+        number=0;
+        return false;
+    }
+
+    private bool ReadRoll(out double number)
+    {
+        number=0;
+        bool valid=!roll.Enabled || (fx.Try(roll.Text,"deg",out number) && Math.Abs(number)<=360);
+        roll.BackColor=valid ? SystemColors.Window : Color.MistyRose;
+        return valid;
+    }
 
     private static void Highlight(Button button,bool selected)
     {
@@ -361,14 +396,16 @@ internal sealed class PreviewPanel : RoutingWindow
             Highlight(angleButtons[i],angleOK && degrees==PresetAngles[i]);
         Highlight(shortRadius,radiusOK && Math.Abs(mm-od)<1e-8);
         Highlight(longRadius,radiusOK && Math.Abs(mm-od*1.5)<1e-8);
-        primary.Enabled = angleOK && radiusOK;
-        Preview = primary.Enabled ? Segment.Elbow(port,mm,degrees,(double)roll.Value) : null;
+        bool rollOK=ReadRoll(out double rotation);
+        primary.Enabled = angleOK && radiusOK && rollOK;
+        Preview = primary.Enabled ? Segment.Elbow(port,mm,degrees,rotation) : null;
         PreviewChanged?.Invoke();
     }
 
     private void Advance()
     {
         if (port==null || !port.CanCreate) return;
+        if(step is Step.Bend or Step.Member or Step.Reducer) UpdatePreview();
         if(step==Step.Member)
         {
             if(Placement!=null) PlaceRequested?.Invoke(Placement);
@@ -385,7 +422,7 @@ internal sealed class PreviewPanel : RoutingWindow
         {
             if (Preview==null) return;
             lastAngle = angle.Text;
-            lastRoll = roll.Value;
+            lastRoll = roll.Text;
             lastRadius = size.Text;
             CreateRequested?.Invoke(Preview);
             return;

@@ -14,8 +14,10 @@ internal sealed class RouteBuilder
     private readonly TransientGeometry tg;
     private const double Tolerance = 1e-5;
 
-    internal RouteBuilder(Application app)
+    private readonly Action? beforeCommit;
+    internal RouteBuilder(Application app,Action? beforeCommit=null)
     {
+        this.beforeCommit=beforeCommit;
         this.app = app;
         tg = app.TransientGeometry;
     }
@@ -212,6 +214,7 @@ internal sealed class RouteBuilder
                 Math.Abs(outlet.ID!.Value-segment.OutletID)>Tolerance ||
                 (outlet.Direction-segment.OutletDirection).Length>Tolerance)
                 throw new InvalidOperationException("The new outlet does not match the preview.");
+            beforeCommit?.Invoke();
             tx.End();
             return outlet;
         }
@@ -270,6 +273,7 @@ internal sealed class RouteBuilder
             if(verified.Any(c=>c==null)) throw new InvalidOperationException("The catalog connections changed. Inspect the member again.");
             var outlet=verified[Array.IndexOf(ends,plan.Outlet)];
             if(outlet==null) throw new InvalidOperationException("The selected outlet could not be verified.");
+            beforeCommit?.Invoke();
             tx.End();
             return outlet;
         }

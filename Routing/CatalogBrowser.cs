@@ -337,13 +337,6 @@ internal sealed class CatalogBrowser : RoutingWindow
         if(rows.SelectedItem is not CatalogRow choice) return;
         var member=Retrieve(this,catalog,choice);
         if(member==null) return;
-        if(!member.Ports.Any(p=>p.Fits(source)))
-        {
-            status.ForeColor=Color.Firebrick;
-            status.Text=$"Required OD {source.OD*10:0.#####} mm. Measured port ODs (mm)    "+string.Join("    •    ",
-                member.Ports.Select(p=>$"{p.OD*10:0.#####}").Distinct());
-            return;
-        }
         Selected=member;
         DialogResult=DialogResult.OK;
     }
@@ -355,7 +348,7 @@ internal sealed class CatalogBrowser : RoutingWindow
         if(choice.Row.Parent.IsCustom)
         {
             fields=MemberInput.For(choice.Row);
-            using var parameters=new MemberParameters(fields);
+            using var parameters=new MemberParameters(fields,new Expressions(catalog.Assembly));
             if(parameters.ShowDialog(owner)!=DialogResult.OK) return null;
             using var picker=new SaveFileDialog {
                 Title="Save new custom member",Filter="Inventor part (*.ipt)|*.ipt",

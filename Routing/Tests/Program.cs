@@ -19,13 +19,22 @@ internal static class Program
     {
         if(args.Contains("--offline"))
         {
+            var chain=Enumerable.Range(1,9).Select(i=>(i.ToString(),(i+1).ToString())).Reverse();
+            Check(RouteInfo.Tail("6",chain).SequenceEqual(new[]{"7","8","9","10"}),"Incorrect tail.");
+            foreach(var invalid in new[]{chain.Concat(new[]{("5","11")}),chain.Concat(new[]{("10","1")}),chain.Where(p=>p.Item1!="4")})
+            {
+                try { RouteInfo.Tail("6",invalid); }
+                catch(InvalidOperationException) { continue; }
+                throw new Exception("Ambiguous route accepted.");
+            }
+            Console.WriteLine("PASS keep 1–6 and replace 7–10. Branch, cycle and disconnected route rejected.");
             var valve=new CatalogPort(default,default,4.24,3.72,0,1);
             var large=new CatalogPort(default,default,4.24,3.60,0,1);
             var small=new CatalogPort(default,default,2.13,1.81,0,2);
             Check(large.FitsOD(valve.OD) && valve.FitsOD(large.OD),"Different wall thickness blocked an OD match.");
             Check(!small.FitsOD(valve.OD) && !large.FitsOD(4.25),"Different ODs accepted.");
             Check(!Connection.MatchingOD(0,0) && !Connection.MatchingOD(double.NaN,4.24),"Invalid OD accepted.");
-            Console.WriteLine("PASS 42.4 mm valve to 42.4 mm reducer with different IDs. Rejected 21.3 mm end.");
+            Console.WriteLine("PASS 42.4 mm valve to 42.4 mm reducer with different IDs. Detected 21.3 mm mismatch.");
             string root=System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
             string first=Path.Combine(root,"Route-001.iam");
             try
@@ -247,7 +256,7 @@ internal static class Program
                 camera.Fit();camera.ApplyWithoutTransition();
                 var command=app.CommandManager.ControlDefinitions["Routing.Start"];
                 var panel=app.UserInterfaceManager.Ribbons["Assembly"].RibbonTabs["id_TabAssemble"].RibbonPanels["Routing.Assembly"];
-                Check(panel.CommandControls.Count==4 && command.Enabled,"Ribbon commands unavailable.");
+                Check(panel.CommandControls.Count==5 && command.Enabled,"Ribbon commands unavailable.");
                 doc.Dirty=false;
                 doc.SelectSet.Select(top.First(t=>Near(t.port.SelectedDiameter,6.2)).edge);
                 Console.WriteLine($"Preselected {doc.SelectSet.Count}. Starting.");
@@ -419,11 +428,13 @@ internal static class Program
                     Press(degrees.ToString(System.Globalization.CultureInfo.InvariantCulture)+"°");
                     Check(Near(Input(angleBox),degrees),"Preset did not set angle.");
                 }
+                SetSize(angleBox,"30+15");
+                Check(Text().Contains("45°"),"Arithmetic angle failed.");
                 Press("Short · 1 × OD");
                 Check(Near(Input(radiusBox),62),"Wrong short radius.");
                 Press("Long · 1.5 × OD");
                 Check(Near(Input(radiusBox),93),"Wrong long radius.");
-                foreach(string invalid in new[]{"0","181","-45","1+2"})
+                foreach(string invalid in new[]{"0","181","-45","1/0"})
                 {
                     SetSize(angleBox,invalid);
                     var create=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Create elbow"));

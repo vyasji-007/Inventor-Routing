@@ -75,11 +75,14 @@ internal sealed class MemberInput
     internal string Label { get; }
     internal string Value { get; set; }
     private readonly ValueTypeEnum type;
+    internal bool Numeric => type==ValueTypeEnum.kIntegerType || type==ValueTypeEnum.kDoubleType;
+    internal string Units { get; }
     private MemberInput(ContentTableColumn column,ContentTableRow row)
     {
         Key=column.InternalName;
         type=column.DataType;
-        Label=$"{column.DisplayHeading}  ({Key})  {column.Units}";
+        Units=Convert.ToString(column.Units) ?? "";
+        Label=$"{column.DisplayHeading}  ({Key})  {Units}";
         Value=row[Key].Value;
     }
 
@@ -114,6 +117,7 @@ internal sealed class MemberInput
 internal sealed class ContentCatalog : IDisposable
 {
     private readonly Application app;
+    internal AssemblyDocument Assembly => (AssemblyDocument)app.ActiveDocument;
     private IEnumerator<bool>? scan;
     private readonly List<(string path,CatalogFamily[] items)> recent=new();
     private string? cacheFile;
