@@ -15,7 +15,7 @@ internal sealed class CatalogBrowser : RoutingWindow
     private readonly TextBox familyFilter,rowFilter;
     private readonly Label status,library,scanStatus;
     private readonly Button inspect,load;
-    private readonly Timer monitor=new() { Interval=300 };
+    private readonly Timer monitor=new() { Interval=15 };
     private readonly List<CatalogFamily> choices=new();
     private readonly Queue<CatalogFamily> pending=new();
     private bool indexed,resetting;
@@ -47,7 +47,9 @@ internal sealed class CatalogBrowser : RoutingWindow
             return field;
         }
         Caption($"OD {source.OD*10:0.###} mm    ID {source.ID*10:0.###} mm",18,12,287).ForeColor=Color.FromArgb(0,95,123);
-        scanStatus=Caption("",305,12,397);
+        scanStatus=Caption("",288,12,414);
+        var refresh=Input<Button>("Refresh libraries",18,530,175,38);
+        refresh.Text="Refresh libraries";
         scanStatus.TextAlign=ContentAlignment.TopRight;
         ComboBox Filter(string caption,int x,int width,string all)
         {
@@ -110,6 +112,19 @@ internal sealed class CatalogBrowser : RoutingWindow
         familyFilter.Enabled=load.Enabled=inspect.Enabled=false;
         CaptureLayout(720,760,880);
         FitPage(587);
+        refresh.Click+=(_,_)=>Run(()=>{
+            indexed=false;
+            monitor.Stop();
+            pending.Clear();
+            choices.Clear();
+            families.Items.Clear();
+            ResetRows();
+            libraryFilter.Enabled=category.Enabled=standard.Enabled=familyFilter.Enabled=false;
+            scanStatus.ForeColor=ForeColor;
+            catalog.Prepare(true);
+            monitor.Start();
+            UpdateIndex();
+        });
         monitor.Tick+=(_,_)=>Run(UpdateIndex);
         Shown+=(_,_)=>{ monitor.Start(); Run(UpdateIndex); };
     }
@@ -153,7 +168,7 @@ internal sealed class CatalogBrowser : RoutingWindow
     private void LoadCategories()
     {
         var lib=Value(libraryFilter);
-        Fill(category,catalog.Families.Where(f=>lib==null || f.Library==lib).Select(f=>f.Category));
+        Fill(category,catalog.Categories.Where(f=>lib==null || f.Libraries.Contains(lib)).Select(f=>f.Category));
         int last=category.Items.IndexOf(catalog.LastCategory ?? "");
         if(last>0) category.SelectedIndex=last;
         else if(category.Items.Count==2) category.SelectedIndex=1;
@@ -162,16 +177,17 @@ internal sealed class CatalogBrowser : RoutingWindow
     private void UpdateIndex()
     {
         if(indexed) { ReadDetails(); return; }
-        var index=catalog.Families;
+        var index=catalog.Categories;
+        if(!catalog.Complete) catalog.ScanSlice();
         if(!catalog.Complete)
         {
-            scanStatus.Text=$"Scanning Content Center…  {index.Count:N0} families";
+            scanStatus.Text=$"Scanning Content Center…  {catalog.FamilyCount:N0} families";
             return;
         }
         monitor.Stop();
-        Fill(libraryFilter,index.Select(f=>f.Library));
+        Fill(libraryFilter,index.SelectMany(f=>f.Libraries));
         LoadCategories();
-        scanStatus.Text=$"{libraryFilter.Items.Count-1} libraries   ·   {category.Items.Count-1} categories   ·   {index.Count:N0} families";
+        scanStatus.Text=$"{libraryFilter.Items.Count-1} libraries   ·   {category.Items.Count-1} categories   ·   {catalog.FamilyCount:N0} families";
         if(catalog.Skipped>0 || catalog.Error!=null)
         {
             scanStatus.ForeColor=Color.Firebrick;
@@ -201,8 +217,8 @@ internal sealed class CatalogBrowser : RoutingWindow
             return;
         }
         var lib=Value(libraryFilter);
-        foreach(var family in catalog.Families)
-            if(family.Category==path && (lib==null || family.Library==lib)) pending.Enqueue(family);
+        foreach(var family in catalog.Load(path))
+            if(lib==null || family.Library==lib) pending.Enqueue(family);
         monitor.Interval=20;
         ReadDetails();
     }
@@ -249,7 +265,7 @@ internal sealed class CatalogBrowser : RoutingWindow
     private void Run(Action action)
     {
         try { UseWaitCursor=true; action(); }
-        catch(Exception ex) { status.ForeColor=Color.Firebrick; status.Text=ex.Message; }
+        catch(Exception ex) { monitor.Stop(); status.ForeColor=Color.Firebrick; status.Text=ex.Message; }
         finally { UseWaitCursor=false; }
     }
 

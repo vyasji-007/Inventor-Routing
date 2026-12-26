@@ -1,4 +1,4 @@
-# Routing 1.1 for Autodesk Inventor
+# Routing 1.2 for Autodesk Inventor
 
 Drag an edge or corner of the Routing panel or Content Center browser to resize it. Routing keeps your chosen width as you move between steps. Increase the browser height to show more families and member rows.
 
@@ -10,7 +10,7 @@ Drag an edge or corner of the Routing panel or Content Center browser to resize 
 4. At each free end choose a catalog fitting, an existing component or a custom **Straight**, **Elbow** or **Reducer**. The panel reads the placed component's actual outlet position, direction and diameters.
 5. **Back** discards the current preview. **Finish**, Esc or closing the panel ends the command and keeps placed parts. Save the assembly to retain the connections.
 
-The first placement creates a new route IAM beside the saved parent assembly. For an unsaved parent, choose a destination folder. The first child is grounded within the route. Its inlet attaches to the source in the parent. Further components belong to the same route until you finish. The add-in saves the route as you place components. Save the parent assembly yourself to retain the route occurrence. Cancelling before any placement creates no route. A failed attachment can leave separate files on disk.
+The first placement creates a new route IAM beside the saved parent assembly. For an unsaved parent, choose a destination folder. The first child is grounded within the route. Its inlet attaches to the source in the parent. Further components belong to the same route until you finish. The first placement saves the route IAM. Subsequent edits stay in memory until Finish, Esc or closing the panel. Finish before leaving Inventor to avoid losing placements in a crash. Individual fabricated IPTs are still saved at creation. Save the parent assembly yourself to retain the route occurrence. Cancelling before any placement creates no route. A failed attachment can leave separate files on disk.
 
 ## Valves and instruments
 
@@ -24,12 +24,12 @@ Expand the route assembly in the browser. Double-click a generated Straight or r
 
 Double-click a routed Content Center occurrence or choose **Change Size**. Search for a row in the original family. For a custom family, provide the parameters and choose a new file. The change applies to the selected occurrence in the route. Adjacent diameters stay unchanged. Check each mating connection and the member specification before saving.
 
-These editors identify components by attributes written by Routing 1.1, Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
+These editors identify components by attributes written by Routing 1.2, Routing 1.1, Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
 
 ## Content Center
 
-1. **Route Start** begins reading the category tree exposed by the active Inventor project. After confirming direction, open **Content Center**. The count covers libraries with visible families. If content is missing, check project library configuration and any required server connection. Routing does not change these settings.
-2. Optionally narrow **Library**, then choose a full **Category** path. Routing loads that category’s family details in small batches. Filter by **Organization** and search the family name or standard. Families and opened size tables are cached for this route. Finish and restart Routing after a library change.
+1. **Route Start** does no catalog scan. Open **Content Center** to build or reuse the active project's library index. A cold scan runs in short batches while the browser is open. The count covers libraries with visible families. If content is missing, check project library configuration and any required server connection. Routing does not change these settings.
+2. Optionally narrow **Library**, then choose a full **Category** path. Routing loads that category’s family details in small batches. Filter by **Organization** and search the family name or standard. The browser retains three recent categories and lets Windows reclaim unused row lists. Choose **Refresh libraries** after changing Vault content or if the browser shows old entries. Routing stores category paths, identifiers, counts and library names under `%LOCALAPPDATA%\InventorRouting\Index-v1`. The index lasts up to 24 hours and is keyed to the configured project, library settings, Inventor version and language. Vault and desktop families are retrieved through the active Inventor project. No credentials or CAD files are copied into the index.
 3. Choose **Show sizes**. Search displayed key, mapped, designation, material and custom fields. Use a semicolon to combine terms, for example `21.3;Steel`. Suppressed rows are excluded. Select a row and choose **Check ports**.
 4. Standard members use Inventor’s configured cache without refreshing existing files. For custom families, check the family inputs in the units shown, then choose a new IPT file. Inventor generates the part before port inspection. The IPT remains on disk if placement is cancelled or no port matches. A custom member is a separate part. It does not retain the standard member link.
 5. Confirm the **Matching inlet**, select **Continue from**, and set **Roll**. For a tee, choose the branch or through outlet. Orange rings show candidate ends and the arrow identifies the selected exit. Verify the specification, end treatment and mating faces before **Place fitting**.
@@ -71,7 +71,7 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Routing 1.1 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. The host UI and API were not tested for 1.1. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Routing 1.2 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. The host UI and API were not tested for 1.2. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## File handling
 

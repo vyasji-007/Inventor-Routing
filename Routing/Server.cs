@@ -22,7 +22,6 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private PreviewPanel? panel;
     private Connection? port;
     private ContentCatalog? catalog;
-    private Forms.Timer? scanTimer;
     private RouteRun? run;
     private bool stopping;
     private bool creating;
@@ -97,13 +96,6 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             panel.Top = Math.Max(area.Top,Math.Min(area.Bottom-panel.Height,app.Top+190));
             panel.Show(this);
             if (previous != null) Inspect(previous,app.ActiveView);
-            if (panel != null)
-            {
-                catalog=new ContentCatalog(app);
-                scanTimer=new Forms.Timer { Interval=15 };
-                scanTimer.Tick+=ScanCatalog;
-                scanTimer.Start();
-            }
         }
         catch (Exception ex)
         {
@@ -182,19 +174,10 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         Resume();
     }
 
-    private void ScanCatalog(object? sender,EventArgs args)
-    {
-        var current=catalog;
-        if(current==null || sender!=scanTimer) return;
-        scanTimer!.Stop();
-        current.ScanSlice();
-        if(current!=catalog) return;
-        if(!current.Complete) scanTimer.Start();
-    }
-
     private void Browse() => WithAssembly(port,(doc,current,palette)=>
     {
-        if(catalog==null) return null;
+        catalog ??= new ContentCatalog(app);
+        catalog.Prepare();
         using var browser=new CatalogBrowser(catalog,current);
         if(browser.ShowDialog(this)==Forms.DialogResult.OK && browser.Selected!=null)
         {
@@ -342,10 +325,6 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             try { run?.Dispose(); }
             catch(Exception ex) { Forms.MessageBox.Show(this,ex.Message,"Save route assembly"); }
             run=null;
-            if(scanTimer!=null) Disconnect(scanTimer.Dispose);
-            scanTimer = null;
-            if(catalog!=null) Disconnect(catalog.Dispose);
-            catalog = null;
             port = null;
             selection = null;
             arrow = null;
@@ -363,6 +342,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     public void Deactivate()
     {
         Disconnect(()=>Finish(true));
+        if(catalog!=null) Disconnect(catalog.Dispose);
+        catalog=null;
         if(documentEvents!=null) Disconnect(()=>documentEvents.OnDeactivateDocument -= OnDeactivate);
         if(ribbonEvents!=null) Disconnect(()=>ribbonEvents.OnResetRibbonInterface -= ResetRibbon);
         UnregisterEditors();

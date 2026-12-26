@@ -11,6 +11,8 @@
     <Compile Include="..\CadPath.cs"/>
     <Compile Include="..\CatalogMember.cs"/>
     <Compile Include="..\ContentCatalog.cs"/>
+    <Compile Include="..\CatalogIndex.cs"/>
+    <Reference Include="System.Runtime.Serialization"/>
     <Compile Include="..\RouteBuilder.cs"/>
     <Compile Include="..\RouteRun.cs"/>
     <Compile Include="..\Segment.cs"/>

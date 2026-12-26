@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.IO;
 using Inventor;
 using File = System.IO.File;
@@ -203,7 +204,9 @@ internal sealed class RouteBuilder
                 (turn != null && turn.HealthStatus != HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not solve the connection.");
             port.CheckedEdge();
-            RimAt(part,port.Center,port.OD.Value);
+            if(start.Geometry is not Circle solved || (new XYZ(solved.Center)-port.Center).Length>Tolerance ||
+                !Connection.MatchingOD(2*solved.Radius,port.OD.Value))
+                throw new InvalidOperationException("The inlet moved during placement.");
             var outlet = Connection.Read(RimAt(part,segment.End,segment.OutletOD));
             if (!outlet.CanCreate || Math.Abs(outlet.OD!.Value-segment.OutletOD)>Tolerance ||
                 Math.Abs(outlet.ID!.Value-segment.OutletID)>Tolerance ||
@@ -243,19 +246,29 @@ internal sealed class RouteBuilder
                 (turn!=null && turn.HealthStatus!=HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not constrain this fitting.");
             port.CheckedEdge();
-            Connection? outlet=null;
-            foreach(var end in plan.Member.Ports)
+            // Traverse occurrence geometry once after the solver, irrespective of the number of ports.
+            var ends=plan.Member.FamilyId==null ? new[]{plan.Inlet,plan.Outlet} : plan.Member.Ports.ToArray();
+            var centers=ends.Select(p=>plan.Position(p.Center)).ToArray();
+            var normals=ends.Select(p=>plan.Rotate(p.Normal)).ToArray();
+            var verified=new Connection?[ends.Length];
+            foreach(var body in Bodies(part))
+            foreach(Edge edge in body.Edges)
             {
-                // A valve assembly can have internal shoulders and bolted joints.
-                // Only the two chosen ports participate in a file-based placement.
-                if(plan.Member.FamilyId==null && end!=plan.Inlet && end!=plan.Outlet) continue;
-                var rim=RimAt(part,plan.Position(end.Center),end.OD,plan.Rotate(end.Normal));
-                var live=Connection.Read(rim,true);
-                if(!live.CanCreate || Math.Abs(live.OD!.Value-end.OD)>Tolerance ||
-                   Math.Abs(live.ID!.Value-end.ID)>Tolerance || (live.Direction-plan.Rotate(end.Normal)).Length>Tolerance)
-                    throw new InvalidOperationException("The catalog connections changed. Inspect the member again.");
-                if(end==plan.Outlet) outlet=live;
+                if(edge.GeometryType!=CurveTypeEnum.kCircleCurve || edge.Geometry is not Circle circle) continue;
+                var center=new XYZ(circle.Center);
+                double diameter=2*circle.Radius;
+                for(int i=0;i<ends.Length;i++)
+                {
+                    if(!Connection.MatchingOD(diameter,ends[i].OD) || (center-centers[i]).Length>=Tolerance) continue;
+                    var live=Connection.Read(edge,true);
+                    if(!live.CanCreate || (live.Direction-normals[i]).Length>Tolerance) continue;
+                    if(verified[i]!=null || Math.Abs(live.ID!.Value-ends[i].ID)>Tolerance)
+                        throw new InvalidOperationException("Ambiguous or changed connection. Inspect the member again.");
+                    verified[i]=live;
+                }
             }
+            if(verified.Any(c=>c==null)) throw new InvalidOperationException("The catalog connections changed. Inspect the member again.");
+            var outlet=verified[Array.IndexOf(ends,plan.Outlet)];
             if(outlet==null) throw new InvalidOperationException("The selected outlet could not be verified.");
             tx.End();
             return outlet;

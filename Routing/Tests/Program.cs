@@ -30,6 +30,25 @@ internal static class Program
             string first=Path.Combine(root,"Route-001.iam");
             try
             {
+                var key=CatalogIndex.Key("Project","Folder","Vault A");
+                Check(key!=CatalogIndex.Key("Project","Folder","Vault B"),"Project cache collision");
+                var cache=Path.Combine(root,key+".json");
+                try
+                {
+                    Check(CatalogIndex.Read(cache)==null,"Unexpected cache hit");
+                    var sample=new CatalogCategory {Category="Company:Ü",PathIds=new[]{"Root","Child"},Libraries=new[]{"DIN","ASME"},Count=123};
+                    CatalogIndex.Save(cache,new[]{sample});
+                    var entry=CatalogIndex.Read(cache)!.Single();
+                    Check(entry.Category==sample.Category && entry.PathIds.SequenceEqual(sample.PathIds) &&
+                        entry.Libraries.SequenceEqual(sample.Libraries) && entry.Count==123,"Invalid cached category");
+                    CatalogIndex.Save(cache,new[]{sample});
+                    System.IO.File.SetLastWriteTimeUtc(cache,DateTime.UtcNow.AddDays(-2));
+                    Check(CatalogIndex.Read(cache)==null,"Expired cache reused");
+                    System.IO.File.WriteAllText(cache,"{corrupt");
+                    Check(CatalogIndex.Read(cache)==null,"Malformed cache reused");
+                    Console.WriteLine("PASS project separation, index reuse, replacement, expiration and corruption recovery.");
+                }
+                finally { System.IO.File.Delete(cache); }
                 Check(RouteRun.FileName(root,"  ")==first,"Default name");
                 System.IO.Directory.CreateDirectory(first);
                 Check(RouteRun.FileName(root,"")==Path.Combine(root,"Route-002.iam"),"Default name collision");

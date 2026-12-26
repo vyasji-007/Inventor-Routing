@@ -77,7 +77,7 @@ internal sealed class RouteRun : IDisposable
 
     private Connection Append(Connection source,Func<AssemblyDocument,bool,Connection> place)
     {
-        if(!parent.IsModifiable || !parent.Update2(false))
+        if(!parent.IsModifiable || (parent.RequiresUpdate && !parent.Update2(false)))
             throw new InvalidOperationException("Update the parent assembly and check edit access.");
         if(route!=null)
         {
@@ -131,21 +131,21 @@ internal sealed class RouteRun : IDisposable
                     throw new InvalidOperationException("The route moved relative to its starting position. Finish and select the current outlet.");
     }
 
-    internal void Update()
+    internal void Update(bool save=false)
     {
         if(route==null) return;
         updateFailed=true;
-        if(!route.Update2(false) || !parent.Update2(false))
+        if((route.RequiresUpdate && !route.Update2(false)) || (parent.RequiresUpdate && !parent.Update2(false)))
             throw new InvalidOperationException("Check the route constraints before continuing.");
         CheckFrame();
-        if(route.Dirty) route.Save2(false);
+        if(save && route.Dirty) route.Save2(false);
         updateFailed=false;
     }
 
     public void Dispose()
     {
         if(route==null) return;
-        try { if(!updateFailed && route.Dirty) Update(); }
+        try { if(!updateFailed && route.Dirty) Update(true); }
         finally { route.ReleaseReference(); route=null; }
     }
 }
