@@ -15,8 +15,8 @@ internal sealed class CatalogPort
     {
         Center=point; Normal=normal; OD=od; ID=id; Axis=axis; Number=number;
     }
-    internal bool Fits(Connection port) => port.CanCreate &&
-        Math.Abs(OD-port.OD!.Value)<1e-5 && Math.Abs(ID-port.ID!.Value)<1e-5;
+    internal bool Fits(Connection port) => port.CanCreate && FitsOD(port.OD!.Value);
+    internal bool FitsOD(double sourceOD) => Connection.MatchingOD(OD,sourceOD);
     public override string ToString() => $"Port {Number}   ·   OD {OD*10:0.###}   ID {ID*10:0.###} mm" +
         (FromGeometry ? $"   ·   Geometry XYZ (mm) {Center.X*10:0.##}, {Center.Y*10:0.##}, {Center.Z*10:0.##}" : "");
 }
@@ -77,7 +77,7 @@ internal sealed class CatalogMember
                     foreach(var body in RouteBuilder.Bodies(occurrence)) Measure(body);
             }
             if(!item.Ports.Any(p=>p.Fits(source) && item.Ports.Any(q=>(q.Center-p.Center).Length>1e-5)))
-                throw new InvalidOperationException("Choose a component with two flat circular ports and a matching inlet OD and ID.");
+                throw new InvalidOperationException("Choose a component with two flat circular ports and a matching inlet OD.");
             return item;
         }
         finally { doc.ReleaseReference(); }

@@ -32,7 +32,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     {
         app = site.Application;
         if(app.SoftwareVersion.Major<30)
-            throw new NotSupportedException("Routing 1.0 requires Inventor 2026 or newer.");
+            throw new NotSupportedException("Routing requires Inventor 2026 or newer.");
         try { Register(); }
         catch { Deactivate(); throw; }
     }

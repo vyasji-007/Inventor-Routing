@@ -93,14 +93,14 @@ internal sealed class RouteRun : IDisposable
             if(def.Occurrences.Count!=0) throw new InvalidOperationException("Use an empty assembly template.");
             RouteInfo.MarkAssembly(doc);
             var outlet=place(doc,true);
-            var inlet=RouteBuilder.RimAt(def.Occurrences[1],source.Center,source.SelectedDiameter,source.Direction*(-1));
+            var inlet=RouteBuilder.RimAt(def.Occurrences[1],source.Center,source.OD!.Value,source.Direction*(-1));
             CadPath.NewFile(file,".iam");
             doc.SaveAs(file,false);
             var top=parent.ComponentDefinition;
             var tx=app.TransactionManager.StartTransaction((_Document)parent,"Connect route assembly");
             try
             {
-                var start=source.CheckedEdge();
+                var start=source.CheckedOuterEdge();
                 instance=top.Occurrences.Add(file,app.TransientGeometry.CreateMatrix());
                 instance.Grounded=false;
                 instance.CreateGeometryProxy(inlet,out object proxy);

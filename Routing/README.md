@@ -1,4 +1,4 @@
-# Routing 1.0 for Autodesk Inventor
+# Routing 1.1 for Autodesk Inventor
 
 Drag an edge or corner of the Routing panel or Content Center browser to resize it. Routing keeps your chosen width as you move between steps. Increase the browser height to show more families and member rows.
 
@@ -14,7 +14,7 @@ The first placement creates a new route IAM beside the saved parent assembly. Fo
 
 ## Valves and instruments
 
-- During routing, choose **Custom component** to reference an existing IPT or IAM. Select a matching inlet, continuation port and roll. Check the orange preview before **Place component**. Geometry coordinates are in the component’s local frame. Internal shoulders and nested assembly interfaces can also appear. Verify that both ports are external. A component needs two distinct annular ends and its inlet must match both source diameters.
+- During routing, choose **Custom component** to reference an existing IPT or IAM. Select a matching inlet, continuation port and roll. Check the orange preview before **Place component**. Geometry coordinates are in the component’s local frame. Internal shoulders and nested assembly interfaces can also appear. Verify that both ports are external. A component needs two distinct annular ends and its inlet must match the source OD.
 - On a completed route, select the **Straight** immediately upstream of the joint. Choose **Insert Inline** and select a component with matching coaxial, opposed ports. Choose its orientation and apply. Downstream parts move by its face-to-face length. The command requires a single outgoing zero-gap insert connection. It does not cut the middle of a Straight or shorten adjacent parts.
 - Reference files stay in their original locations. Keep those files and all assembly dependencies available in the active project.
 
@@ -24,7 +24,7 @@ Expand the route assembly in the browser. Double-click a generated Straight or r
 
 Double-click a routed Content Center occurrence or choose **Change Size**. Search for a row in the original family. For a custom family, provide the parameters and choose a new file. The change applies to the selected occurrence in the route. Adjacent diameters stay unchanged. Check each mating connection and the member specification before saving.
 
-These editors identify components by attributes written by Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
+These editors identify components by attributes written by Routing 1.1, Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
 
 ## Content Center
 
@@ -37,7 +37,7 @@ These editors identify components by attributes written by Routing 1.0 and Step 
 
 ### Supported connections
 
-The add-in checks that the measured OD and ID match the source within 0.0001 mm. A member must have a single solid and at least two flat ends bounded by concentric full circles. Routing prefers ends with a matching work point and axis. When fewer than two are available it also lists candidates from the solid geometry, marked **geometry**. Check them carefully. Shoulders and recesses can have the same shape. Off-center bolt holes are excluded. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
+Only the measured OD must match the source within 0.0001 mm. ID and wall thickness can differ. A 42.4 mm OD valve with a 37.2 mm ID accepts the 42.4 mm end of a 42.4 × 21.3 mm reducer. Routing uses the measured outlet dimensions for the next part. Check bore transitions and end preparation separately. A member must have a single solid and at least two flat ends bounded by concentric full circles. Routing prefers ends with a matching work point and axis. When fewer than two are available it also lists candidates from the solid geometry, marked **geometry**. Check them carefully. Shoulders and recesses can have the same shape. Off-center bolt holes are excluded. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
 
 Use this workflow for face-to-face connections. Matching diameters alone cannot establish a compatible standard, pressure rating, thread, seal, flange bolt pattern or engagement depth. Socket insertion, threaded engagement, gasket allowance, interference checks and automatic fitting substitution in completed routes are outside this release. Split or spline-shaped rims may have no recognized port. For example, use **Custom/Fabricated → Reducer → Eccentric** if a DIN 2616 member has spline-shaped bores.
 
@@ -71,7 +71,7 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Routing 1.0 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. The host UI and API were not tested for 1.0. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Routing 1.1 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. The host UI and API were not tested for 1.1. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## File handling
 

@@ -324,8 +324,8 @@ internal sealed class CatalogBrowser : RoutingWindow
         if(!member.Ports.Any(p=>p.Fits(source)))
         {
             status.ForeColor=Color.Firebrick;
-            status.Text="No matching inlet. Measured OD / ID (mm)    "+string.Join("    •    ",
-                member.Ports.Select(p=>$"{p.OD*10:0.###} / {p.ID*10:0.###}").Distinct());
+            status.Text=$"Required OD {source.OD*10:0.#####} mm. Measured port ODs (mm)    "+string.Join("    •    ",
+                member.Ports.Select(p=>$"{p.OD*10:0.#####}").Distinct());
             return;
         }
         Selected=member;

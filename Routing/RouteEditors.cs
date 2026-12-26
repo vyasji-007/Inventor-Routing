@@ -231,7 +231,7 @@ public sealed partial class Server
                 throw new InvalidOperationException("The downstream joint could not be reconnected.");
             var next=Connection.Read(converted.EntityTwo,true);
             if(!next.CanCreate || (next.Center-outlet.Center).Length>1e-5 || (next.Direction+outlet.Direction).Length>1e-5 ||
-                Math.Abs(next.OD!.Value-outlet.OD!.Value)>1e-5 || Math.Abs(next.ID!.Value-outlet.ID!.Value)>1e-5)
+                !Connection.MatchingOD(next.OD!.Value,outlet.OD!.Value))
                 throw new InvalidOperationException("The downstream inlet does not match the new outlet.");
         });
     }

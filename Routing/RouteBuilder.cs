@@ -188,13 +188,13 @@ internal sealed class RouteBuilder
     private Connection Place(AssemblyDocument assembly,Segment segment,string path,bool first)
     {
         var port = segment.Inlet;
-        var source = port.CheckedEdge();
+        var source = port.CheckedOuterEdge();
         var def = assembly.ComponentDefinition;
         var tx = app.TransactionManager.StartTransaction((_Document)assembly,"Place "+segment.Prefix);
         try
         {
             var part = def.Occurrences.Add(path,Placement(segment));
-            var start = RimAt(part,port.Center,port.SelectedDiameter);
+            var start = RimAt(part,port.Center,port.OD!.Value);
             if(RouteInfo.Marked(assembly.AttributeSets)) RouteInfo.Mark(part,segment.Prefix);
             part.Grounded=first;
             var insert = first ? null : def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
@@ -203,7 +203,7 @@ internal sealed class RouteBuilder
                 (turn != null && turn.HealthStatus != HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not solve the connection.");
             port.CheckedEdge();
-            RimAt(part,port.Center,port.SelectedDiameter);
+            RimAt(part,port.Center,port.OD.Value);
             var outlet = Connection.Read(RimAt(part,segment.End,segment.OutletOD));
             if (!outlet.CanCreate || Math.Abs(outlet.OD!.Value-segment.OutletOD)>Tolerance ||
                 Math.Abs(outlet.ID!.Value-segment.OutletID)>Tolerance ||
@@ -225,7 +225,7 @@ internal sealed class RouteBuilder
             throw new InvalidOperationException("Update the assembly and check edit access before routing.");
         var port=plan.Source;
         plan.Member.VerifyFile();
-        var source=port.CheckedEdge();
+        var source=port.CheckedOuterEdge();
         var def=assembly.ComponentDefinition;
         var tx=app.TransactionManager.StartTransaction((_Document)assembly,"Place Content Center fitting");
         try
@@ -236,7 +236,7 @@ internal sealed class RouteBuilder
             if(RouteInfo.Marked(assembly.AttributeSets))
                 RouteInfo.Mark(part,plan.Member.FamilyId==null ? "Inline" : "Content",plan.Member);
             part.Grounded=first;
-            var start=RimAt(part,port.Center,port.SelectedDiameter,port.Direction*(-1));
+            var start=RimAt(part,port.Center,plan.Inlet.OD,port.Direction*(-1));
             var insert=first ? null : def.Constraints.AddInsertConstraint(source,start,!port.Flipped,0.0);
             var turn=first ? null : OrientFitting(def,source.ContainingOccurrence,part,plan.Inlet.Axis,start);
             if(!assembly.Update2(false) || (insert!=null && insert.HealthStatus!=HealthStatusEnum.kUpToDateHealth) ||
@@ -338,7 +338,7 @@ internal sealed class RouteBuilder
         foreach(var body in Bodies(part))
         foreach (Edge rim in body.Edges)
             if (rim.GeometryType==CurveTypeEnum.kCircleCurve && rim.Geometry is Circle c &&
-                Math.Abs(2*c.Radius-diameter)<Tolerance && (new XYZ(c.Center)-center).Length<Tolerance)
+                Connection.MatchingOD(2*c.Radius,diameter) && (new XYZ(c.Center)-center).Length<Tolerance)
             {
                 if(outward.HasValue)
                 {

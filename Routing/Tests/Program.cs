@@ -19,6 +19,13 @@ internal static class Program
     {
         if(args.Contains("--offline"))
         {
+            var valve=new CatalogPort(default,default,4.24,3.72,0,1);
+            var large=new CatalogPort(default,default,4.24,3.60,0,1);
+            var small=new CatalogPort(default,default,2.13,1.81,0,2);
+            Check(large.FitsOD(valve.OD) && valve.FitsOD(large.OD),"Different wall thickness blocked an OD match.");
+            Check(!small.FitsOD(valve.OD) && !large.FitsOD(4.25),"Different ODs accepted.");
+            Check(!Connection.MatchingOD(0,0) && !Connection.MatchingOD(double.NaN,4.24),"Invalid OD accepted.");
+            Console.WriteLine("PASS 42.4 mm valve to 42.4 mm reducer with different IDs. Rejected 21.3 mm end.");
             string root=System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
             string first=Path.Combine(root,"Route-001.iam");
             try

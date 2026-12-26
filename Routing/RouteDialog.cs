@@ -84,7 +84,7 @@ internal sealed class RouteDialog : Form
         Caption(System.IO.Path.GetFileName(member.FileName));
         Caption("Inlet • select the mating end");
         var inlet=Add(new ComboBox {AccessibleName="Inlet",DropDownStyle=ComboBoxStyle.DropDownList});
-        Caption("Outlet • same bore and axis as the existing Straight");
+        Caption("Outlet • same OD and axis as the existing Straight");
         var outlet=Add(new ComboBox {AccessibleName="Outlet",DropDownStyle=ComboBoxStyle.DropDownList});
         inlet.DropDownWidth=outlet.DropDownWidth=700;
         Caption("Roll (degrees)");

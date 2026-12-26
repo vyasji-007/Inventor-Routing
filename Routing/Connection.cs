@@ -97,6 +97,26 @@ internal sealed class Connection
 
     internal bool CanCreate => OutwardKnown && OD.HasValue && ID.HasValue;
 
+    // Inter-component compatibility uses outside diameters only (Inventor units are cm).
+    internal static bool MatchingOD(double first,double second) =>
+        first>0 && second>0 && Math.Abs(first-second)<=DistanceTolerance;
+
+    internal EdgeProxy CheckedOuterEdge()
+    {
+        var selected=CheckedEdge();
+        if(MatchingOD(SelectedDiameter,OD!.Value)) return selected;
+        // Picking the bore must not make the next part look for the same bore diameter.
+        foreach(Face face in selected.Faces)
+        {
+            if(face.SurfaceType!=SurfaceTypeEnum.kPlaneSurface) continue;
+            foreach(EdgeLoop loop in face.EdgeLoops)
+                if(loop.IsOuterEdgeLoop && loop.Edges.Count==1 && loop.Edges[1] is EdgeProxy rim &&
+                    rim.Geometry is Circle circle && MatchingOD(2*circle.Radius,OD.Value) &&
+                    (new XYZ(circle.Center)-Center).Length<=DistanceTolerance) return rim;
+        }
+        throw new InvalidOperationException("Select the outside circular rim of the connection.");
+    }
+
     internal EdgeProxy CheckedEdge()
     {
         if (!CanCreate) throw new InvalidOperationException("Select a flat end with two concentric circular edges.");
