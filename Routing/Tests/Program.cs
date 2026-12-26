@@ -17,6 +17,30 @@ internal static class Program
 
     [STAThread] static int Main(string[] args)
     {
+        if(args.Contains("--offline"))
+        {
+            string root=System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
+            string first=Path.Combine(root,"Route-001.iam");
+            try
+            {
+                Check(RouteRun.FileName(root,"  ")==first,"Default name");
+                System.IO.Directory.CreateDirectory(first);
+                Check(RouteRun.FileName(root,"")==Path.Combine(root,"Route-002.iam"),"Default name collision");
+                Check(RouteRun.FileName(root," Supply 01.IAM ")==Path.Combine(root,"Supply 01.iam"),"Custom name");
+                foreach(var name in new[]{"..","../escape","bad:part","LPT1","CON.iam",".iam","bad."})
+                {
+                    try { RouteRun.FileName(root,name); throw new Exception("Accepted "+name); }
+                    catch(ArgumentException) {}
+                }
+                Console.WriteLine("PASS route filenames, collisions and path validation.");
+            }
+            finally
+            {
+                if(System.IO.Directory.Exists(first)) System.IO.Directory.Delete(first);
+                System.IO.Directory.Delete(root);
+            }
+            return 0;
+        }
         var app=(Application)Activator.CreateInstance(Type.GetTypeFromProgID("Inventor.Application"));
         if (app.Visible || app.Documents.Count != 0 || app.SoftwareVersion.DisplayVersion != "2026")
             throw new Exception("Requires an isolated empty Inventor 2026 instance.");
@@ -175,7 +199,7 @@ internal static class Program
                     finally { System.IO.File.Delete(scratch); }
                 }
                 Check(plugin.Activated,"Routing did not load automatically.");
-                Check(plugin.Location.EndsWith("InventorRouting.Step6.2.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                Check(plugin.Location.EndsWith("InventorRouting.Step6.3.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
                 string folder = System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Session-"+Guid.NewGuid().ToString("N"))).FullName;
                 string file = Path.Combine(folder,"Test.iam");
                 Console.WriteLine("UI test "+folder);
@@ -185,7 +209,7 @@ internal static class Program
                 camera.Fit();camera.ApplyWithoutTransition();
                 var command=app.CommandManager.ControlDefinitions["Routing.Start"];
                 var panel=app.UserInterfaceManager.Ribbons["Assembly"].RibbonTabs["id_TabAssemble"].RibbonPanels["Routing.Assembly"];
-                Check(panel.CommandControls.Count==1 && command.Enabled,"Ribbon command unavailable.");
+                Check(panel.CommandControls.Count==4 && command.Enabled,"Ribbon commands unavailable.");
                 doc.Dirty=false;
                 doc.SelectSet.Select(top.First(t=>Near(t.port.SelectedDiameter,6.2)).edge);
                 Console.WriteLine($"Preselected {doc.SelectSet.Count}. Starting.");
@@ -205,6 +229,21 @@ internal static class Program
                     ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
                     Thread.Sleep(500);
                 }
+                string routeName=reducers ? "Reducer route" : "Route-001";
+                if(reducers)
+                {
+                    var nameBox=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Route name"));
+                    ((ValuePattern)nameBox.GetCurrentPattern(ValuePattern.Pattern)).SetValue(routeName);
+                }
+                AssemblyComponentDefinition Route(AssemblyDocument parent)
+                {
+                    Check(parent.ComponentDefinition.Occurrences.Count==2,"Expected one source and one route.");
+                    var sub=(AssemblyComponentDefinition)parent.ComponentDefinition.Occurrences[2].Definition;
+                    var nested=(AssemblyDocument)sub.Document;
+                    Check(RouteInfo.Marked(nested.AttributeSets) && Path.GetFileNameWithoutExtension(nested.FullFileName)==routeName,
+                        "Missing route metadata or incorrect IAM name.");
+                    return sub;
+                }
                 string before=Text();
                 Console.WriteLine(before);
                 Check(!before.Contains("Assembly center") && !before.Contains("Routing direction") &&
@@ -222,10 +261,13 @@ internal static class Program
                     foreach (string name in new[]{"Straight-001.ipt","Straight-002.ipt","Straight-003.ipt","Elbow-001.ipt","Reducer-001.ipt","Reducer-002.ipt"})
                         System.IO.File.Delete(Path.Combine(folder,name));
                     System.IO.File.Delete(file);
+                    System.IO.File.Delete(Path.Combine(folder,routeName+".iam"));
                     var history = Path.Combine(folder,"OldVersions");
                     if (System.IO.Directory.Exists(history))
                     {
                         System.IO.File.Delete(Path.Combine(history,"Test.0001.iam"));
+                        foreach(var revision in System.IO.Directory.GetFiles(history,routeName+".*.iam"))
+                            System.IO.File.Delete(revision);
                         if(!System.IO.Directory.EnumerateFileSystemEntries(history).Any()) System.IO.Directory.Delete(history);
                     }
                     if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
@@ -278,7 +320,7 @@ internal static class Program
                     doc.Save();
                     doc.Close(true);
                     var saved=(AssemblyDocument)app.Documents.Open(file,false);
-                    var items=saved.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().ToArray();
+                    var items=Route(saved).Occurrences.Cast<ComponentOccurrence>().ToArray();
                     var first=(PartComponentDefinition)items.Single(o=>o.Name.StartsWith("Reducer-001")).Definition;
                     var last=items.Single(o=>o.Name.StartsWith("Straight-001"));
                     bool AtTip(double x,double y) => last.SurfaceBodies[1].Edges.Cast<Edge>().Count(e=>
@@ -306,12 +348,12 @@ internal static class Program
                 for(int i=0;i<70 && !System.IO.File.Exists(Path.Combine(folder,"Straight-001.ipt"));i++) Thread.Sleep(200);
                 Console.WriteLine(app.StatusBarText);
                 Check(doc.Dirty && doc.ComponentDefinition.Occurrences.Count==2,"Missing occurrence.");
-                Check(doc.ComponentDefinition.Constraints.Count==1,"Insert missing.");
+                Check(doc.ComponentDefinition.Constraints.Count==2 && Route(doc).Occurrences[1].Grounded,"Route anchor missing.");
                 void CheckContinue(int count)
                 {
                     Console.WriteLine("Current command "+app.CommandManager.ActiveCommand+" "+Text());
                     Check(app.CommandManager.ActiveCommand=="Routing.Start" && Text().Contains("Straight") &&
-                        Text().Contains("Elbow") && Text().Contains("Reducer") && doc.ComponentDefinition.Occurrences.Count==count,"Continuation failed.");
+                        Text().Contains("Elbow") && Text().Contains("Reducer") && Route(doc).Occurrences.Count==count-1,"Continuation failed.");
                 }
                 void SetSize(string name,string input)
                 {
@@ -351,7 +393,7 @@ internal static class Program
                 }
                 Press("45°");
                 SetSize(radiusBox,"31");
-                Check(Text().Contains("Radius must be") && doc.ComponentDefinition.Occurrences.Count==3,"Invalid radius accepted.");
+                Check(Text().Contains("Radius must be") && Route(doc).Occurrences.Count==2,"Invalid radius accepted.");
                 Press("Back");
                 CheckContinue(3);
                 Press("Elbow");
@@ -367,14 +409,14 @@ internal static class Program
                 CheckContinue(5);
                 Press("Finish");
                 Check(app.CommandManager.ActiveCommand!="Routing.Start","Command still running.");
-                Check(doc.ComponentDefinition.Constraints.Count==5,"Expected four inserts and a roll constraint.");
+                Check(Route(doc).Constraints.Count==4,"Expected three inserts and a roll constraint inside the route.");
                 doc.Save();
                 doc.Close(true);
                 var reopened=(AssemblyDocument)app.Documents.Open(file,false);
                 Check(reopened.Update2(false),"Reopen failed.");
-                var added=reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Straight-001"));
-                var terminal = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Straight-003"));
-                var bendPart = reopened.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Elbow-001"));
+                var added=Route(reopened).Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Straight-001"));
+                var terminal = Route(reopened).Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Straight-003"));
+                var bendPart = Route(reopened).Occurrences.Cast<ComponentOccurrence>().Single(o=>o.Name.StartsWith("Elbow-001"));
                 bool EndOfRun(XYZ expected) => terminal.SurfaceBodies[1].Edges.Cast<Edge>()
                     .Count(e=>e.Geometry is Circle c && (new XYZ(c.Center)-expected).Length<1e-6 && Near(Connection.Read(e).Direction.Y,-1))==2;
                 var elbowDef = (PartComponentDefinition)bendPart.Definition;

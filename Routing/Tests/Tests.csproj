@@ -11,6 +11,7 @@
     <Compile Include="..\CatalogMember.cs"/>
     <Compile Include="..\ContentCatalog.cs"/>
     <Compile Include="..\RouteBuilder.cs"/>
+    <Compile Include="..\RouteRun.cs"/>
     <Compile Include="..\Segment.cs"/>
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />

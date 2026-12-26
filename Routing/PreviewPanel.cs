@@ -17,7 +17,11 @@ internal sealed class PreviewPanel : RoutingWindow
     private readonly TextBox outletOD, outletID;
     private readonly Button reducer, concentric, eccentric;
     private bool isEccentric;
-    private readonly Button browse;
+    private readonly Button browse,component;
+    private readonly Label routeLabel;
+    private readonly TextBox routeName;
+    internal string RouteName => routeName.Text.Trim();
+    internal event Action? ComponentRequested;
     private readonly Label customLabel,memberName,inletLabel,exitLabel,memberNote;
     private readonly ComboBox inlets,exits;
     private CatalogMember? member;
@@ -109,7 +113,16 @@ internal sealed class PreviewPanel : RoutingWindow
         {
             if(!IsDisposed && step==Step.Next) BrowseRequested?.Invoke();
         })));
-        browse.SetBounds(16,104,328,35);
+        browse.SetBounds(16,104,160,35);
+        component=ActionButton("Custom component…",(_,_)=>BeginInvoke(new Action(()=>
+        {
+            if(!IsDisposed && step==Step.Next) ComponentRequested?.Invoke();
+        })));
+        component.SetBounds(184,104,160,35);
+        routeLabel=Caption("Route name",16,114,110,25);
+        routeName=new TextBox {AccessibleName="Route name",PlaceholderText="Auto (Route-001)",MaxLength=100};
+        routeName.SetBounds(125,111,219,26);
+        Controls.Add(routeName);
         customLabel = Caption("Custom/Fabricated",16,148,328,24);
         customLabel.ForeColor = Accent;
         memberName = Caption("",16,67,328,41);
@@ -121,7 +134,7 @@ internal sealed class PreviewPanel : RoutingWindow
         exits = new ComboBox {AccessibleName="Continue from",DropDownStyle=ComboBoxStyle.DropDownList};
         inlets.SetBounds(16,130,328,28);
         exits.SetBounds(16,188,328,28);
-        inlets.DropDownWidth=exits.DropDownWidth=445;
+        inlets.DropDownWidth=exits.DropDownWidth=700;
         Controls.Add(inlets);
         Controls.Add(exits);
         memberNote = Caption("Orange rings mark the ends. The arrow shows the next routing direction.",16,266,328,40);
@@ -141,6 +154,8 @@ internal sealed class PreviewPanel : RoutingWindow
     protected override void Expand(Control control,Rectangle rect,int extra,ref int top,ref int height)
     {
         if (control == primary || control == secondary || control == reducer || control == finish)
+            top += extra;
+        else if (control==routeLabel || control==routeName)
             top += extra;
         else if (step == Step.Member && rect.Top >= 108)
             top += extra;
@@ -175,14 +190,15 @@ internal sealed class PreviewPanel : RoutingWindow
         if(!standard) member=null;
         bool choice = step==Step.Next, bend = step==Step.Bend, straight = step==Step.Straight;
         bool reducing = step==Step.Reducer;
-        int row = reducing || standard ? 312 : choice ? 173 : bend ? 273 : 116;
+        int row = reducing || standard ? 312 : choice ? 173 : bend ? 273 : step==Step.Start ? 149 : 116;
         Position(primary,choice?16:155,row,choice?106:189,37);
         Position(secondary,choice?127:16,row,choice?106:130,37);
         Position(reducer,238,row,106,37);
         Position(finish,16,row+44,328,37);
         Position(rotate,235,229,109,32);
         finish.Visible = choice && Continuing;
-        browse.Visible = customLabel.Visible = choice;
+        browse.Visible = component.Visible = customLabel.Visible = choice;
+        routeLabel.Visible=routeName.Visible=step==Step.Start;
         memberName.Visible = inletLabel.Visible = exitLabel.Visible = standard;
         memberNote.Visible = inlets.Visible = exits.Visible = standard;
         Position(message,16,68,328,choice ? 35 : 44);
@@ -199,8 +215,8 @@ internal sealed class PreviewPanel : RoutingWindow
         dimension.Visible = size.Visible = straight || bend || reducing;
         message.Visible = step==Step.Start || choice;
         Text = "Routing — "+(choice ? (Continuing ? "Free end" : "First component") :
-            standard ? "Content Center" : reducing ? "Reducer" : bend ? "Elbow" : straight ? "Straight" : "Start point");
-        primary.Text = standard ? "Place fitting" : choice ? "Straight" : reducing ? "Create reducer" :
+            standard ? (member!.FamilyId==null ? "Custom component" : "Content Center") : reducing ? "Reducer" : bend ? "Elbow" : straight ? "Straight" : "Start point");
+        primary.Text = standard ? (member!.FamilyId==null ? "Place component" : "Place fitting") : choice ? "Straight" : reducing ? "Create reducer" :
             bend ? "Create elbow" : straight ? "Create Straight" : "Confirm direction";
         secondary.Text = choice && Continuing ? "Elbow" : step==Step.Start ? "Flip direction" : "Back";
         primary.Enabled = port?.CanCreate == true;
@@ -266,7 +282,7 @@ internal sealed class PreviewPanel : RoutingWindow
         exits.Items.Clear();
         foreach(var to in member.Ports)
         {
-            if(from==to) continue;
+            if((from.Center-to.Center).Length<=1e-5) continue;
             var plan=new CatalogPlacement(port,member,from,to,0);
             exits.Items.Add(plan.Describe(to));
         }
@@ -281,7 +297,7 @@ internal sealed class PreviewPanel : RoutingWindow
         if(step==Step.Member)
         {
             if(port==null || member==null || inlets.SelectedItem is not CatalogPort from || exits.SelectedIndex<0) return;
-            var outlet=member.Ports.FindAll(p=>p!=from)[exits.SelectedIndex];
+            var outlet=member.Ports.FindAll(p=>(p.Center-from.Center).Length>1e-5)[exits.SelectedIndex];
             Placement=new CatalogPlacement(port,member,from,outlet,(double)roll.Value);
             primary.Enabled=true;
             PreviewChanged?.Invoke();

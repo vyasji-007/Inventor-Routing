@@ -8,7 +8,7 @@ using Forms = System.Windows.Forms;
 namespace Routing;
 
 [ComVisible(true), Guid("C7304D5A-8893-4717-B3FA-5CED37B8BFAA"), ClassInterface(ClassInterfaceType.None)]
-public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
+public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 {
     private const string Client = "{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}";
     private const string PanelName = "Routing.Assembly";
@@ -23,7 +23,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
     private Connection? port;
     private ContentCatalog? catalog;
     private Forms.Timer? scanTimer;
-    private string? routeFolder;
+    private RouteRun? run;
     private bool stopping;
     private bool creating;
     IntPtr Forms.IWin32Window.Handle => new(app.MainFrameHWND);
@@ -35,6 +35,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             "Route Start","Routing.Start",CommandTypesEnum.kShapeEditCmdType,Client,
             "Use Content Center or Custom/Fabricated parts and continue from each free end.");
         command.OnExecute += Start;
+        RegisterEditors();
         ribbonEvents = app.UserInterfaceManager.UserInterfaceEvents;
         ribbonEvents.OnResetRibbonInterface += BuildRibbon;
         documentEvents = app.ApplicationEvents;
@@ -49,9 +50,13 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
         foreach (RibbonPanel item in tab.RibbonPanels)
             if (item.InternalName == PanelName) { group = item; break; }
         group ??= tab.RibbonPanels.Add("Routing",PanelName,Client);
-        foreach (CommandControl item in group.CommandControls)
-            if (item.InternalName == command.InternalName) return;
-        group.CommandControls.AddButton(command,false,true);
+        foreach(var button in new[]{command,editPart,changeSize,insertInline})
+        {
+            bool present=false;
+            foreach(CommandControl item in group.CommandControls)
+                if(item.InternalName==button.InternalName) { present=true; break; }
+            if(!present) group.CommandControls.AddButton(button,false,true);
+        }
     }
 
     private void Start(NameValueMap context)
@@ -73,6 +78,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
             panel.PreviewChanged += Resume;
             panel.CreateRequested += Create;
             panel.BrowseRequested += Browse;
+            panel.ComponentRequested += BrowseComponent;
             panel.PlaceRequested += Place;
             panel.FormClosed += Closed;
             var area = Forms.Screen.FromHandle(new IntPtr(app.MainFrameHWND)).WorkingArea;
@@ -139,6 +145,12 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private void Reject(string error,View view)
     {
+        if(run!=null)
+        {
+            Finish(true);
+            app.StatusBarText=error;
+            return;
+        }
         port = null;
         panel?.ResetPreview(error);
         try { arrow?.Clear(view); }
@@ -179,27 +191,50 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
         return null;
     });
 
-    private void Place(CatalogPlacement plan) => WithAssembly(plan.Source,(doc,_,_)=>
-        new RouteBuilder(app).PlaceCatalog(doc,plan));
-
-    private void Create(Segment segment) => WithAssembly(segment.Inlet,(doc,_,palette)=>
+    private string? ChooseComponent(Forms.IWin32Window owner)
     {
-        string? folder=routeFolder ?? Path.GetDirectoryName(doc.FullFileName);
-        string path;
-        if(!string.IsNullOrEmpty(folder))
-            path=RouteBuilder.NextPath(folder,segment.Prefix);
-        else
+        using var dialog=new Forms.OpenFileDialog {
+            Title="Choose a valve, instrument or other inline component",
+            Filter="Inventor components (*.ipt, *.iam)|*.ipt;*.iam",RestoreDirectory=true
+        };
+        return dialog.ShowDialog(owner)==Forms.DialogResult.OK ? dialog.FileName : null;
+    }
+
+    private void BrowseComponent() => WithAssembly(port,(doc,current,palette)=>
+    {
+        var path=ChooseComponent(palette);
+        if(path==null) return null;
+        var member=CatalogMember.OpenComponent(app,path,current);
+        current.CheckedEdge();
+        palette.DisplayMember(member);
+        return null;
+    });
+
+    private void Place(CatalogPlacement plan) => Append(plan.Source,r=>r.Add(plan));
+    private void Create(Segment segment) => Append(segment.Inlet,r=>r.Add(segment));
+
+    private void Append(Connection source,Func<RouteRun,Connection> place) => WithAssembly(source,(doc,_,palette)=>
+    {
+        if(run==null)
         {
-            using var picker=new Forms.SaveFileDialog {
-                Title="Save first "+segment.Prefix, Filter="Inventor part (*.ipt)|*.ipt",
-                DefaultExt="ipt", FileName=segment.Prefix+"-001.ipt", RestoreDirectory=true
-            };
-            if(picker.ShowDialog(palette)!=Forms.DialogResult.OK) return null;
-            path=picker.FileName;
+            string? folder=Path.GetDirectoryName(doc.FullFileName);
+            if(string.IsNullOrEmpty(folder))
+            {
+                using var picker=new Forms.FolderBrowserDialog { Description="Choose the route assembly folder" };
+                if(picker.ShowDialog(palette)!=Forms.DialogResult.OK) return null;
+                folder=picker.SelectedPath;
+            }
+            string file=RouteRun.FileName(folder,palette.RouteName);
+            var created=new RouteRun(app,doc,file);
+            try
+            {
+                var next=place(created);
+                run=created;
+                return next;
+            }
+            catch { created.Dispose(); throw; }
         }
-        var result=new RouteBuilder(app).Create(doc,segment,path);
-        routeFolder=Path.GetDirectoryName(path);
-        return result;
+        return place(run);
     });
 
     private void WithAssembly(Connection? expected,Func<AssemblyDocument,Connection,PreviewPanel,Connection?> action)
@@ -218,6 +253,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
                 if(panel==null || outlet==null) return;
                 port=outlet;
                 panel.Display(outlet,true);
+                run?.Update();
                 var view=app.ActiveView;
                 var p=outlet.Center;
                 var camera=view.Camera;
@@ -283,11 +319,14 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
                 panel.PreviewChanged -= Resume;
                 panel.CreateRequested -= Create;
                 panel.BrowseRequested -= Browse;
+                panel.ComponentRequested -= BrowseComponent;
                 panel.PlaceRequested -= Place;
                 panel.Dispose();
             }
             panel = null;
-            routeFolder = null;
+            try { run?.Dispose(); }
+            catch(Exception ex) { Forms.MessageBox.Show(this,ex.Message,"Save route assembly"); }
+            run=null;
             scanTimer?.Dispose();
             scanTimer = null;
             catalog?.Dispose();
@@ -305,6 +344,7 @@ public sealed class Server : ApplicationAddInServer, Forms.IWin32Window
         Finish(true);
         documentEvents.OnDeactivateDocument -= OnDeactivate;
         ribbonEvents.OnResetRibbonInterface -= BuildRibbon;
+        UnregisterEditors();
         command.OnExecute -= Start;
         documentEvents = null!;
         ribbonEvents = null!;

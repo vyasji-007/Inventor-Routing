@@ -162,6 +162,9 @@ internal static class CatalogTests
     internal static void Panel(Application app,AssemblyDocument doc)
     {
         var catalog=new ContentCatalog(app);
+        var folder=System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
+        var parentFile=Path.Combine(folder,"Parent.iam");
+        doc.SaveAs(parentFile,false);
         const string name="DIN 2605 90 Deg Elbow Type 5";
         var family=Fixture(app,"Tube & Pipe:Fittings:Elbows",name);
         var seed=catalog.Inspect(family.Members().First());
@@ -302,7 +305,10 @@ internal static class CatalogTests
         Click(panel,"+90°");
         Click(panel,"Place fitting");
         Find(panel,"Finish");
-        Check(def.Occurrences.Count==2 && ((PartComponentDefinition)def.Occurrences[2].Definition).IsContentMember,"Not a standard member.");
+        Check(def.Occurrences.Count==2,"Missing route.");
+        var routed=((AssemblyComponentDefinition)def.Occurrences[2].Definition).Occurrences[1];
+        Check(((PartComponentDefinition)routed.Definition).IsContentMember &&
+            RouteInfo.Read(routed,"Family")==family.Family.ContentIdentifier,"Missing Content Center family.");
         Click(panel,"Straight");
         var length=Find(panel,"Straight length (mm)").Current.BoundingRectangle;
         Enlarge(panel);
@@ -310,6 +316,9 @@ internal static class CatalogTests
         Click(panel,"Back");
         Click(panel,"Finish");
         doc.Close(true);
+        System.IO.File.Delete(parentFile);
+        System.IO.File.Delete(Path.Combine(folder,"Route-001.iam"));
+        if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
         Console.WriteLine("PASS catalog browser, cancellation, size selection, roll, standard member and return to Custom/Fabricated.");
     }
 }

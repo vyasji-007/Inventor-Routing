@@ -1,14 +1,30 @@
-# Routing for Inventor 2026 — Case 2.0, Step 6.2
+# Routing for Inventor 2026 — Case 2.0, Step 6.3
 
 Drag an edge or corner of the Routing panel or Content Center browser to resize it. Routing keeps your chosen width as you move between steps. Increase the browser height to show more families and member rows.
 
 ## Create a connected run
 
 1. In a top-level assembly, choose **Assemble → Routing → Route Start**. Select either full circular rim of a flat annular face. You can also preselect one rim.
-2. Check OD and ID in millimetres. The orange arrow starts at the common center. Use **Flip direction** if needed. A dot points toward you and a cross points away.
-3. Choose **Confirm direction** and select **Content Center** or one of the **Custom/Fabricated** controls. Custom routes can start with **Straight** or **Reducer**. For **Straight**, enter a length in millimetres and choose **Create Straight**.
-4. At each free end choose a catalog fitting or a custom **Straight**, **Elbow** or **Reducer**. The panel reads the placed component's actual outlet position, direction and diameters.
+2. Enter a filename in **Route name** or leave the field blank for the next available name such as **Route-001.iam**. Check OD and ID in millimetres. The orange arrow starts at the common center. Use **Flip direction** if needed. A dot points toward you and a cross points away.
+3. Choose **Confirm direction** and select **Content Center**, **Custom component** or one of the **Custom/Fabricated** controls. Custom routes can start with **Straight** or **Reducer**. For **Straight**, enter a length in millimetres and choose **Create Straight**.
+4. At each free end choose a catalog fitting, an existing component or a custom **Straight**, **Elbow** or **Reducer**. The panel reads the placed component's actual outlet position, direction and diameters.
 5. **Back** discards the current preview. **Finish**, Esc or closing the panel ends the command and keeps placed parts. Save the assembly to retain the connections.
+
+The first placement creates a new route IAM beside the saved parent assembly. For an unsaved parent, choose a destination folder. The first child is grounded within the route. Its inlet attaches to the source in the parent. Further components belong to the same route until you finish. The add-in saves the route as you place components. Save the parent assembly yourself to retain the route occurrence. Cancelling before any placement creates no route. A failed attachment can leave separate files on disk.
+
+## Valves and instruments
+
+- During routing, choose **Custom component** to reference an existing IPT or IAM. Select a matching inlet, continuation port and roll. Check the orange preview before **Place component**. Geometry coordinates are in the component’s local frame. Internal shoulders and nested assembly interfaces can also appear. Verify that both ports are external. A component needs two distinct annular ends and its inlet must match both source diameters.
+- On a completed route, select the **Straight** immediately upstream of the joint. Choose **Insert Inline** and select a component with matching coaxial, opposed ports. Choose its orientation and apply. Downstream parts move by its face-to-face length. The command requires a single outgoing zero-gap insert connection. It does not cut the middle of a Straight or shorten adjacent parts.
+- Reference files stay in their original locations. Keep those files and all assembly dependencies available in the active project.
+
+## Edit a completed route
+
+Expand the route assembly in the browser. Double-click a generated Straight or reducer to edit its length, or an elbow to edit its radius and angle. **Edit Route Part** also accepts an individual component selection. Use the browser when a graphics click selects the entire assembly. Changes to a shared IPT affect all references to it. Review the result and save the edited documents.
+
+Double-click a routed Content Center occurrence or choose **Change Size**. Search for a row in the original family. For a custom family, provide the parameters and choose a new file. The change applies to the selected occurrence in the route. Adjacent diameters stay unchanged. Check each mating connection and the member specification before saving.
+
+These editors identify components by attributes written by Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
 
 ## Content Center
 
@@ -55,8 +71,8 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Step 6.2 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Step 6.3 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## Tests
 
-Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. Use --custom to verify family inputs, geometry-only connections, placement and reopening. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.
+Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --offline for route naming checks without starting Inventor. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. Use --custom to verify family inputs, geometry-only connections, placement and reopening. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.

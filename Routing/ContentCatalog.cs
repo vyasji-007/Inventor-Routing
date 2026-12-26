@@ -202,7 +202,7 @@ internal sealed class ContentCatalog : IDisposable
             || !File.Exists(file) || (custom && !string.Equals(Path.GetFullPath(file),Path.GetFullPath(destination!),StringComparison.OrdinalIgnoreCase)))
             throw new IOException("The requested catalog member is unavailable.");
         var part=(PartDocument)app.Documents.Open(file,false);
-        try { return new CatalogMember(file,part.ComponentDefinition,custom); }
+        try { return new CatalogMember(file,part.ComponentDefinition,custom,family.ContentIdentifier,row.ContentIdentifier); }
         finally { part.ReleaseReference(); }
     }
 }

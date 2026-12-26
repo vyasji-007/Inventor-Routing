@@ -19,16 +19,16 @@ internal sealed class RouteBuilder
         tg = app.TransientGeometry;
     }
 
-    internal static string NextPath(string folder,string prefix)
+    internal static string NextPath(string folder,string prefix,string extension=".ipt")
     {
         for (int i = 1; ; i++)
         {
-            string path = Path.Combine(folder, prefix + "-" + i.ToString("D3", CultureInfo.InvariantCulture) + ".ipt");
+            string path = Path.Combine(folder, prefix + "-" + i.ToString("D3", CultureInfo.InvariantCulture) + extension);
             if (!File.Exists(path) && !Directory.Exists(path)) return path;
         }
     }
 
-    internal Connection Create(AssemblyDocument assembly, Segment segment, string path)
+    internal Connection Create(AssemblyDocument assembly, Segment segment, string path,bool first=false)
     {
         var port = segment.Inlet;
         if (!assembly.IsModifiable) throw new InvalidOperationException("The assembly is not editable.");
@@ -48,7 +48,7 @@ internal sealed class RouteBuilder
             if (File.Exists(path)) throw new IOException("Part filename is already in use.");
             part.SaveAs(path,false);
             saved = true;
-            var outlet = Place(assembly,segment,path);
+            var outlet = Place(assembly,segment,path,first);
             placed = true;
             return outlet;
         }
@@ -192,7 +192,7 @@ internal sealed class RouteBuilder
         return matrix;
     }
 
-    private Connection Place(AssemblyDocument assembly,Segment segment,string path)
+    private Connection Place(AssemblyDocument assembly,Segment segment,string path,bool first)
     {
         var port = segment.Inlet;
         var source = port.CheckedEdge();
@@ -202,9 +202,11 @@ internal sealed class RouteBuilder
         {
             var part = def.Occurrences.Add(path,Placement(segment));
             var start = RimAt(part,port.Center,port.SelectedDiameter);
-            var insert = def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
-            var turn = segment.RequiresRoll ? OrientFitting(def,source.ContainingOccurrence,part,3) : null;
-            if (!assembly.Update2(false) || insert.HealthStatus != HealthStatusEnum.kUpToDateHealth ||
+            if(RouteInfo.Marked(assembly.AttributeSets)) RouteInfo.Mark(part,segment.Prefix);
+            part.Grounded=first;
+            var insert = first ? null : def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
+            var turn = !first && segment.RequiresRoll ? OrientFitting(def,source.ContainingOccurrence,part,3) : null;
+            if (!assembly.Update2(false) || (insert!=null && insert.HealthStatus != HealthStatusEnum.kUpToDateHealth) ||
                 (turn != null && turn.HealthStatus != HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not solve the connection.");
             port.CheckedEdge();
@@ -224,7 +226,7 @@ internal sealed class RouteBuilder
         }
     }
 
-    internal Connection PlaceCatalog(AssemblyDocument assembly,CatalogPlacement plan)
+    internal Connection PlaceCatalog(AssemblyDocument assembly,CatalogPlacement plan,bool first=false)
     {
         if (!assembly.IsModifiable || (assembly.RequiresUpdate && !assembly.Update2(false)))
             throw new InvalidOperationException("Update the assembly and check edit access before routing.");
@@ -235,20 +237,25 @@ internal sealed class RouteBuilder
         try
         {
             var part=def.Occurrences.Add(plan.Member.FileName,plan.Transform(tg));
-            if(part.Definition is not PartComponentDefinition definition ||
-                (!plan.Member.IsCustom && !definition.IsContentMember))
+            if(!plan.Member.IsCustom && (part.Definition is not PartComponentDefinition definition || !definition.IsContentMember))
                 throw new InvalidOperationException("The inserted part is not a standard Content Center member.");
-            var start=RimAt(part,port.Center,port.SelectedDiameter);
-            var insert=def.Constraints.AddInsertConstraint(source,start,!port.Flipped,0.0);
-            var turn=OrientFitting(def,source.ContainingOccurrence,part,plan.Inlet.Axis,start);
-            if(!assembly.Update2(false) || insert.HealthStatus!=HealthStatusEnum.kUpToDateHealth ||
-                turn.HealthStatus!=HealthStatusEnum.kUpToDateHealth)
+            if(RouteInfo.Marked(assembly.AttributeSets))
+                RouteInfo.Mark(part,plan.Member.FamilyId==null ? "Inline" : "Content",plan.Member);
+            part.Grounded=first;
+            var start=RimAt(part,port.Center,port.SelectedDiameter,port.Direction*(-1));
+            var insert=first ? null : def.Constraints.AddInsertConstraint(source,start,!port.Flipped,0.0);
+            var turn=first ? null : OrientFitting(def,source.ContainingOccurrence,part,plan.Inlet.Axis,start);
+            if(!assembly.Update2(false) || (insert!=null && insert.HealthStatus!=HealthStatusEnum.kUpToDateHealth) ||
+                (turn!=null && turn.HealthStatus!=HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not constrain this fitting.");
             port.CheckedEdge();
             Connection? outlet=null;
             foreach(var end in plan.Member.Ports)
             {
-                var rim=RimAt(part,plan.Position(end.Center),end.OD);
+                // A valve assembly can have internal shoulders and bolted joints.
+                // Only the two chosen ports participate in a file-based placement.
+                if(plan.Member.FamilyId==null && end!=plan.Inlet && end!=plan.Outlet) continue;
+                var rim=RimAt(part,plan.Position(end.Center),end.OD,plan.Rotate(end.Normal));
                 var live=Connection.Read(rim,true);
                 if(!live.CanCreate || Math.Abs(live.OD!.Value-end.OD)>Tolerance ||
                    Math.Abs(live.ID!.Value-end.ID)>Tolerance || (live.Direction-plan.Rotate(end.Normal)).Length>Tolerance)
@@ -264,12 +271,13 @@ internal sealed class RouteBuilder
 
     // LockRotation would align circular seams and discard the selected roll.
     // Measure the angle about the fitting's actual inlet axis, which need not be local Z.
-    private static AngleConstraint OrientFitting(AssemblyComponentDefinition def, ComponentOccurrence previous,
+    internal static AngleConstraint OrientFitting(AssemblyComponentDefinition def, ComponentOccurrence previous,
         ComponentOccurrence fitting, int normalIndex,Edge? inlet=null)
     {
         WorkAxisProxy Axis(ComponentOccurrence occurrence,int index)
         {
-            var axes = ((PartComponentDefinition)occurrence.Definition).WorkAxes;
+            var axes = occurrence.Definition is AssemblyComponentDefinition assembly
+                ? assembly.WorkAxes : ((PartComponentDefinition)occurrence.Definition).WorkAxes;
             occurrence.CreateGeometryProxy(axes[index],out object proxy);
             return (WorkAxisProxy)proxy;
         }
@@ -315,12 +323,35 @@ internal sealed class RouteBuilder
             AngleConstraintSolutionTypeEnum.kReferenceVectorSolution,normal);
     }
 
-    private static Edge RimAt(ComponentOccurrence part,XYZ center,double diameter)
+    internal static System.Collections.Generic.IEnumerable<SurfaceBody> Bodies(ComponentOccurrence part)
     {
-        foreach (Edge rim in part.SurfaceBodies[1].Edges)
+        if(part.Suppressed) yield break;
+        if(part.DefinitionDocumentType==DocumentTypeEnum.kAssemblyDocumentObject)
+        {
+            foreach(ComponentOccurrence child in part.SubOccurrences)
+                foreach(var body in Bodies(child)) yield return body;
+        }
+        else if(part.DefinitionDocumentType==DocumentTypeEnum.kPartDocumentObject)
+        {
+            foreach(SurfaceBody body in part.SurfaceBodies)
+                if(body.IsSolid) yield return body;
+        }
+    }
+
+    internal static Edge RimAt(ComponentOccurrence part,XYZ center,double diameter,XYZ? outward=null)
+    {
+        foreach(var body in Bodies(part))
+        foreach (Edge rim in body.Edges)
             if (rim.GeometryType==CurveTypeEnum.kCircleCurve && rim.Geometry is Circle c &&
                 Math.Abs(2*c.Radius-diameter)<Tolerance && (new XYZ(c.Center)-center).Length<Tolerance)
+            {
+                if(outward.HasValue)
+                {
+                    var end=Connection.Read(rim,true);
+                    if(!end.CanCreate || (end.Direction-outward.Value).Length>Tolerance) continue;
+                }
                 return rim;
+            }
         throw new InvalidOperationException("The part does not match the confirmed position or direction.");
     }
 }

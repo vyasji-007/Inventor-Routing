@@ -319,22 +319,8 @@ internal sealed class CatalogBrowser : RoutingWindow
     private void Inspect()
     {
         if(rows.SelectedItem is not CatalogRow choice) return;
-        MemberInput[]? fields=null;
-        string? path=null;
-        if(choice.Row.Parent.IsCustom)
-        {
-            fields=MemberInput.For(choice.Row);
-            using var parameters=new MemberParameters(fields);
-            if(parameters.ShowDialog(this)!=DialogResult.OK) return;
-            using var picker=new SaveFileDialog {
-                Title="Save new custom member",Filter="Inventor part (*.ipt)|*.ipt",
-                DefaultExt="ipt",RestoreDirectory=true,OverwritePrompt=false,
-                FileName="Custom-001.ipt"
-            };
-            if(picker.ShowDialog(this)!=DialogResult.OK) return;
-            path=picker.FileName;
-        }
-        var member=catalog.Inspect(choice,path,fields);
+        var member=Retrieve(this,catalog,choice);
+        if(member==null) return;
         if(!member.Ports.Any(p=>p.Fits(source)))
         {
             status.ForeColor=Color.Firebrick;
@@ -344,5 +330,25 @@ internal sealed class CatalogBrowser : RoutingWindow
         }
         Selected=member;
         DialogResult=DialogResult.OK;
+    }
+
+    internal static CatalogMember? Retrieve(IWin32Window owner,ContentCatalog catalog,CatalogRow choice)
+    {
+        MemberInput[]? fields=null;
+        string? path=null;
+        if(choice.Row.Parent.IsCustom)
+        {
+            fields=MemberInput.For(choice.Row);
+            using var parameters=new MemberParameters(fields);
+            if(parameters.ShowDialog(owner)!=DialogResult.OK) return null;
+            using var picker=new SaveFileDialog {
+                Title="Save new custom member",Filter="Inventor part (*.ipt)|*.ipt",
+                DefaultExt="ipt",RestoreDirectory=true,OverwritePrompt=false,
+                FileName="Custom-001.ipt"
+            };
+            if(picker.ShowDialog(owner)!=DialogResult.OK) return null;
+            path=picker.FileName;
+        }
+        return catalog.Inspect(choice,path,fields);
     }
 }

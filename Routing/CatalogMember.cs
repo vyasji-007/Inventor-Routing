@@ -17,7 +17,8 @@ internal sealed class CatalogPort
     }
     internal bool Fits(Connection port) => port.CanCreate &&
         Math.Abs(OD-port.OD!.Value)<1e-5 && Math.Abs(ID-port.ID!.Value)<1e-5;
-    public override string ToString() => $"Port {Number}{(FromGeometry ? " (geometry)" : "")}   ·   OD {OD*10:0.###}   ID {ID*10:0.###} mm";
+    public override string ToString() => $"Port {Number}   ·   OD {OD*10:0.###}   ID {ID*10:0.###} mm" +
+        (FromGeometry ? $"   ·   Geometry XYZ (mm) {Center.X*10:0.##}, {Center.Y*10:0.##}, {Center.Z*10:0.##}" : "");
 }
 
 internal sealed class CatalogMember
@@ -25,10 +26,57 @@ internal sealed class CatalogMember
     internal string FileName { get; }
     internal List<CatalogPort> Ports { get; }=new();
     internal bool IsCustom { get; }
-    internal CatalogMember(string file,PartComponentDefinition def,bool custom=false)
+    internal string? FamilyId { get; }
+    internal string? RowId { get; }
+
+    internal static CatalogMember OpenComponent(Application app,string path,Connection source)
+    {
+        var file=System.IO.Path.GetFullPath(path);
+        var ext=System.IO.Path.GetExtension(file).ToLowerInvariant();
+        if((ext!=".ipt" && ext!=".iam") || !System.IO.File.Exists(file))
+            throw new ArgumentException("Choose an existing Inventor part or assembly.");
+        var doc=app.Documents.Open(file,false);
+        try
+        {
+            if(doc==app.ActiveDocument || doc.AllReferencedDocuments.Cast<Document>().Any(d=>d==app.ActiveDocument))
+                throw new InvalidOperationException("A component cannot reference the destination assembly.");
+            var item=new CatalogMember(file);
+            void Measure(SurfaceBody body)
+            {
+                if(!body.IsSolid) return;
+                foreach(Face face in body.Faces)
+                {
+                    if(!Connection.TryAnnulus(face,true,out var center,out var od,out var id)) continue;
+                    var normal=Connection.Normal(face).Unit();
+                    if(item.Ports.Any(p=>(p.Center-center).Length<1e-5 && p.Normal.Dot(normal)>0.999999 &&
+                        Math.Abs(p.OD-od)<1e-5 && Math.Abs(p.ID-id)<1e-5)) continue;
+                    item.Ports.Add(new CatalogPort(center,normal,od,id,0,item.Ports.Count+1));
+                }
+            }
+            if(doc is PartDocument part)
+            {
+                foreach(SurfaceBody body in part.ComponentDefinition.SurfaceBodies) Measure(body);
+            }
+            else if(doc is AssemblyDocument assembly)
+            {
+                foreach(ComponentOccurrence occurrence in assembly.ComponentDefinition.Occurrences)
+                    foreach(var body in RouteBuilder.Bodies(occurrence)) Measure(body);
+            }
+            if(!item.Ports.Any(p=>p.Fits(source) && item.Ports.Any(q=>(q.Center-p.Center).Length>1e-5)))
+                throw new InvalidOperationException("Choose a component with two flat circular ports and a matching inlet OD and ID.");
+            return item;
+        }
+        finally { doc.ReleaseReference(); }
+    }
+
+    private CatalogMember(string file) { FileName=file; IsCustom=true; }
+
+    internal CatalogMember(string file,PartComponentDefinition def,bool custom=false,string? familyId=null,string? rowId=null)
     {
         FileName=file;
         IsCustom=custom;
+        FamilyId=familyId;
+        RowId=rowId;
         if((!custom && !def.IsContentMember) || def.SurfaceBodies.Count!=1 || !def.SurfaceBodies[1].IsSolid)
             throw new InvalidOperationException("Choose a single-solid Content Center member.");
         // Preserve native indices even when a work feature is suppressed or unavailable.
@@ -78,7 +126,8 @@ internal sealed class CatalogPlacement
     internal XYZ Direction => Rotate(Outlet.Normal);
     internal CatalogPlacement(Connection source,CatalogMember member,CatalogPort inlet,CatalogPort outlet,double roll)
     {
-        if(!member.Ports.Contains(inlet) || !member.Ports.Contains(outlet) || inlet==outlet || !inlet.Fits(source))
+        if(!member.Ports.Contains(inlet) || !member.Ports.Contains(outlet) ||
+            (inlet.Center-outlet.Center).Length<=1e-5 || !inlet.Fits(source))
             throw new InvalidOperationException("Choose a matching inlet and a separate outlet.");
         if(double.IsNaN(roll) || double.IsInfinity(roll)) throw new ArgumentOutOfRangeException(nameof(roll));
         Member=member; Inlet=inlet; Outlet=outlet; Source=source;
