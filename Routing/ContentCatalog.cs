@@ -6,8 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Inventor;
-using File = System.IO.File;
-using Path = System.IO.Path;
 
 namespace Routing;
 
@@ -84,7 +82,7 @@ internal sealed class MemberInput
 
     internal string CheckedValue()
     {
-        string value=Value.Trim();
+        string value=(Value ?? "").Trim();
         bool valid=value.Length>0 && value.Length<=1024 && !value.Any(char.IsControl);
         switch(type)
         {
@@ -187,10 +185,7 @@ internal sealed class ContentCatalog : IDisposable
         string message,file;
         if(custom)
         {
-            if(string.IsNullOrEmpty(destination) || !Path.IsPathRooted(destination) ||
-                !string.Equals(Path.GetExtension(destination),".ipt",StringComparison.OrdinalIgnoreCase) ||
-                File.Exists(destination) || Directory.Exists(destination))
-                throw new IOException("Choose a new IPT filename for this custom member.");
+            CadPath.NewFile(destination ?? "",".ipt");
             var map=app.TransientObjects.CreateNameValueMap();
             foreach(var input in inputs ?? MemberInput.For(row)) map.Add(input.Key,input.CheckedValue());
             file=family.CreateMember(row,out failure,out message,refresh,true,destination,map);
@@ -198,11 +193,16 @@ internal sealed class ContentCatalog : IDisposable
         else file=family.CreateMember(row,out failure,out message,refresh,false);
         if(failure!=MemberManagerErrorsEnum.kMemberManagerNoError || string.IsNullOrEmpty(file))
             throw new InvalidOperationException($"Content Center could not retrieve this member ({failure}). {message}");
-        if(!Path.IsPathRooted(file) || !string.Equals(Path.GetExtension(file),".ipt",StringComparison.OrdinalIgnoreCase)
-            || !File.Exists(file) || (custom && !string.Equals(Path.GetFullPath(file),Path.GetFullPath(destination!),StringComparison.OrdinalIgnoreCase)))
-            throw new IOException("The requested catalog member is unavailable.");
-        var part=(PartDocument)app.Documents.Open(file,false);
-        try { return new CatalogMember(file,part.ComponentDefinition,custom,family.ContentIdentifier,row.ContentIdentifier); }
-        finally { part.ReleaseReference(); }
+        CadPath.Existing(file,".ipt");
+        if(custom && !string.Equals(file,destination,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The custom member was created at an unexpected location.");
+        var document=app.Documents.Open(file,false);
+        try
+        {
+            if(document is not PartDocument part || !string.Equals(document.FullFileName,file,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Inventor resolved a different member. Check the project library configuration.");
+            return new CatalogMember(file,part.ComponentDefinition,custom,family.ContentIdentifier,row.ContentIdentifier);
+        }
+        finally { document.ReleaseReference(); }
     }
 }

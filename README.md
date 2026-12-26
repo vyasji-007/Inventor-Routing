@@ -1,31 +1,32 @@
-# Inventor Routing
+# Routing 1.0
 
-Case 2.0 is a C# add-in for Autodesk Inventor 2026 on Windows. Choose **Content Center** or **Custom/Fabricated** after confirming a circular connection. Switch sources at each free end.
+Routing is a C# add-in for Autodesk Inventor 2026 on Windows. Choose **Content Center** or **Custom/Fabricated** after confirming a circular connection. Switch sources at each free end.
 
-Step 6.3 creates a separate IAM for each run. Enter a name at **Start point** or leave it blank for **Route-001**, **Route-002** and so on. Choose **Custom component** for IPT or IAM valves and instruments. After finishing, double-click a routed part to edit it or use the **Edit Route Part**, **Change Size** and **Insert Inline** ribbon commands.
+Routing 1.0 creates a separate IAM for each run. Enter a name at **Start point** or leave it blank for **Route-001**, **Route-002** and so on. Choose **Custom component** for IPT or IAM valves and instruments. After finishing, double-click a routed part to edit it or use the **Edit Route Part**, **Change Size** and **Insert Inline** ribbon commands.
 
 Routing scans the active project's Content Center tree when Route Start begins. Filter available families by library, category path, organization or standard, then search the size and material rows. Use standard members directly or supply custom parameters and save a new IPT. Verify both ports before placement, especially when Routing identifies them from geometry.
 
-The Custom/Fabricated controls retain Step 5 Straight, adjustable elbows and reducers. They also work without a Content Center library.
+The Custom/Fabricated controls include Straight, adjustable elbows and reducers. They also work without a Content Center library.
 
-## Install Step 6.3
+## Install Routing 1.0
 
-1. Download [the Step 6.3 ZIP](Release/Case2.0%20-%20Routing%20Step%206.3%20-%202026.zip) using **Download raw file** on GitHub.
-2. Close Inventor. Extract the InventorRouting folder into `%APPDATA%\Autodesk\Inventor 2026\Addins`. Replace the previous Routing manifest if upgrading.
+1. Download [the Routing 1.0 ZIP](Release/Routing%201.0.zip) using **Download raw file** on GitHub.
+2. Close Inventor. Extract the InventorRouting folder into `%APPDATA%\Autodesk\Inventor 2026\Addins`. Use the matching year folder for another installation. Keep only one active Routing manifest per host. Follow your organization’s add-in trust policy.
 3. Open an assembly and select **Assemble → Routing → Route Start**.
 
 [Using the command and editing the parts](Routing/README.md)
 
+Further releases will use decimal version numbers starting with 1.1, 1.2 and 1.3.
+
 ## Earlier releases
 
 - [Step 6.2 — Active project library discovery](Release/Case2.0%20-%20Routing%20Step%206.2%20-%202026.zip)
-- [Step 6.1 — Resizable windows](Release/Case2.0%20-%20Routing%20Step%206.1%20-%202026.zip)
-- [Step 6 — Content Center integration](Release/Case2.0%20-%20Routing%20Step%206%20-%202026.zip)
-- [Step 5 — Concentric and eccentric reducers](Release/Case2.0%20-%20Routing%20Step%205%20-%202026.zip)
-- [Step 4 — Adjustable elbow angles and radii](Release/Case2.0%20-%20Routing%20Step%204%20-%202026.zip)
-- [Step 3 — Continuous routing and 90° elbows](Release/Case2.0%20-%20Routing%20Step%203%20-%202026.zip)
 
-The working source is Step 6.3. The ZIPs preserve the original packaged builds. Install one version at a time.
+## Compatibility and security
+
+Routing 1.0 uses the Inventor 2026 API and targets .NET 8 on Windows x64. It also compiles against .NET 10 using the same API reference. [Autodesk expects .NET 8 add-ins to remain compatible with Inventor 2027](https://blog.autodesk.io/net-compatibility-for-autodesk-inventor-2027-add-ins-what-developers-need-to-know/). No Inventor runtime tests were performed for 1.0. Validate each target host, project and library before production use.
+
+The package is unsigned. Verify the ZIP against the [SHA-256 checksum](Release/Routing%201.0.zip.sha256) published with this revision. Use trusted CAD files, templates and libraries. Existing files can contain rules or external references that Inventor processes. The add-in does not change Inventor security settings. Do not place untrusted DLLs in the add-in folder.
 
 ## Build and test
 
@@ -36,9 +37,9 @@ dotnet build Routing/Routing.csproj -c Release
 dotnet build Routing/Tests/Tests.csproj -c Release
 ```
 
-The add-in output is in `Routing\bin\Release\net8.0-windows`. Inventor supplies its own interop assembly.
+Set `-p:InventorYear=2027` or `-p:InventorBin=<path>` when building against another installed interop assembly. The add-in output is in `Routing\bin\Release\net8.0-windows`. Inventor supplies its own interop assembly.
 
-Run `Tests.exe --offline` to check route naming without launching Inventor. The catalog tests use English stock Inventor 2026 libraries including DIN, ANSI, ISO, GOST and AFNOR. They generate or reuse standard members in Inventor’s configured Content Center cache. The remaining tests use the separate reference model at `Inventor Samples\Hydraulic Rod Gland.ipt`. UI tests require the installed Step 6.3 add-in. Run tests from the repository root in an isolated Inventor session.
+Run `Tests.exe --offline` to check route naming without launching Inventor. The catalog tests use English stock Inventor 2026 libraries including DIN, ANSI, ISO, GOST and AFNOR. They generate or reuse standard members in Inventor’s configured Content Center cache. The remaining tests use the separate reference model at `Inventor Samples\Hydraulic Rod Gland.ipt`. UI tests require the installed Routing 1.0 add-in. Run tests from the repository root in an isolated Inventor session.
 
 ```powershell
 .\Routing\Tests\bin\Release\net48\Tests.exe --catalog

@@ -31,16 +31,30 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     public void Activate(ApplicationAddInSite site, bool firstTime)
     {
         app = site.Application;
+        if(app.SoftwareVersion.Major<30)
+            throw new NotSupportedException("Routing 1.0 requires Inventor 2026 or newer.");
+        try { Register(); }
+        catch { Deactivate(); throw; }
+    }
+
+    private void Register()
+    {
         command = app.CommandManager.ControlDefinitions.AddButtonDefinition(
             "Route Start","Routing.Start",CommandTypesEnum.kShapeEditCmdType,Client,
             "Use Content Center or Custom/Fabricated parts and continue from each free end.");
         command.OnExecute += Start;
         RegisterEditors();
         ribbonEvents = app.UserInterfaceManager.UserInterfaceEvents;
-        ribbonEvents.OnResetRibbonInterface += BuildRibbon;
+        ribbonEvents.OnResetRibbonInterface += ResetRibbon;
         documentEvents = app.ApplicationEvents;
         documentEvents.OnDeactivateDocument += OnDeactivate;
         BuildRibbon(null);
+    }
+
+    private void ResetRibbon(NameValueMap context)
+    {
+        try { BuildRibbon(context); }
+        catch(Exception ex) { ShowError(ex); }
     }
 
     private void BuildRibbon(NameValueMap? context)
@@ -62,13 +76,10 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private void Start(NameValueMap context)
     {
         if (interaction != null || stopping || creating) return;
-        if (app.ActiveDocument is not AssemblyDocument doc || app.ActiveEditDocument != app.ActiveDocument)
-        {
-            app.StatusBarText = "Start Routing from the top-level assembly.";
-            return;
-        }
         try
         {
+            if (app.ActiveDocument is not AssemblyDocument doc || app.ActiveEditDocument != app.ActiveDocument)
+                throw new InvalidOperationException("Start Routing from the top-level assembly.");
             var set = doc.SelectSet;
             object? previous = set.Count==1 ? set[1] : null;
             BeginInteraction(false);
@@ -123,7 +134,9 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private void Selected(ObjectsEnumerator entities,SelectionDeviceEnum device,Point point,Point2d screen,View view)
     {
-        if (entities.Count>0 && !stopping && !creating && panel?.Continuing==false) Inspect(entities[1],view);
+        if(stopping || creating || panel?.Continuing!=false) return;
+        try { if(entities.Count>0) Inspect(entities[1],view); }
+        catch(Exception ex) { Finish(true); ShowError(ex); }
     }
 
     private void Inspect(object edge,View view)
@@ -160,7 +173,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private void Resume()
     {
         try { Draw(app.ActiveView); }
-        catch (Exception ex) { Reject(ex.Message,app.ActiveView); }
+        catch (Exception ex) { Finish(true); ShowError(ex); }
     }
 
     private void Flip()
@@ -253,7 +266,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 if(panel==null || outlet==null) return;
                 port=outlet;
                 panel.Display(outlet,true);
-                run?.Update();
+                try { run?.Update(); }
+                catch { Finish(false); throw; }
                 var view=app.ActiveView;
                 var p=outlet.Center;
                 var camera=view.Camera;
@@ -297,10 +311,11 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         var current = interaction;
         interaction = null;
         arrow = null;
-        if (selection!=null) selection.OnSelect -= Selected;
+        var events=selection;
         selection = null;
-        current.OnResume -= Resume;
-        current.OnTerminate -= Terminated;
+        if(events!=null) Disconnect(()=>events.OnSelect -= Selected);
+        Disconnect(()=>current.OnResume -= Resume);
+        Disconnect(()=>current.OnTerminate -= Terminated);
         if (stopCommand) current.Stop();
     }
 
@@ -309,7 +324,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         if (stopping) return;
         stopping = true;
         try { EndInteraction(stopCommand); }
-        catch (COMException ex) { System.Diagnostics.Trace.WriteLine(ex); }
+        catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
         finally
         {
             if (panel != null)
@@ -321,15 +336,15 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 panel.BrowseRequested -= Browse;
                 panel.ComponentRequested -= BrowseComponent;
                 panel.PlaceRequested -= Place;
-                panel.Dispose();
+                Disconnect(panel.Dispose);
             }
             panel = null;
             try { run?.Dispose(); }
             catch(Exception ex) { Forms.MessageBox.Show(this,ex.Message,"Save route assembly"); }
             run=null;
-            scanTimer?.Dispose();
+            if(scanTimer!=null) Disconnect(scanTimer.Dispose);
             scanTimer = null;
-            catalog?.Dispose();
+            if(catalog!=null) Disconnect(catalog.Dispose);
             catalog = null;
             port = null;
             selection = null;
@@ -339,13 +354,19 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         }
     }
 
+    private static void Disconnect(Action detach)
+    {
+        try { detach(); }
+        catch(Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+    }
+
     public void Deactivate()
     {
-        Finish(true);
-        documentEvents.OnDeactivateDocument -= OnDeactivate;
-        ribbonEvents.OnResetRibbonInterface -= BuildRibbon;
+        Disconnect(()=>Finish(true));
+        if(documentEvents!=null) Disconnect(()=>documentEvents.OnDeactivateDocument -= OnDeactivate);
+        if(ribbonEvents!=null) Disconnect(()=>ribbonEvents.OnResetRibbonInterface -= ResetRibbon);
         UnregisterEditors();
-        command.OnExecute -= Start;
+        if(command!=null) Disconnect(()=>command.OnExecute -= Start);
         documentEvents = null!;
         ribbonEvents = null!;
         command = null!;

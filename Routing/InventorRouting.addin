@@ -2,8 +2,9 @@
   <ClassId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClassId>
   <ClientId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClientId>
   <DisplayName>Routing</DisplayName>
-  <Description>Case 2.0 Step 6.3 — Create route assemblies, insert inline components and edit route parts.</Description>
-  <Assembly>InventorRouting.Step6.3.dll</Assembly>
+  <Description>Routing 1.0 — Create route assemblies, insert inline components and edit route parts.</Description>
+  <Assembly>InventorRouting.dll</Assembly>
+  <SupportedSoftwareVersionGreaterThan>29..</SupportedSoftwareVersionGreaterThan>
   <LoadAutomatically>1</LoadAutomatically>
   <LoadBehavior>0</LoadBehavior>
   <UserUnloadable>1</UserUnloadable>

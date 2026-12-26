@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using Inventor;
-using File=System.IO.File;
 using Path=System.IO.Path;
 
 namespace Routing;
@@ -48,13 +47,11 @@ internal sealed class RouteRun : IDisposable
     private readonly string file;
     private AssemblyDocument? route;
     private ComponentOccurrence? instance;
+    private bool updateFailed;
 
     internal RouteRun(Application app,AssemblyDocument parent,string file)
     {
-        if(!Path.IsPathRooted(file) || !string.Equals(Path.GetFullPath(file),file,StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(Path.GetExtension(file),".iam",StringComparison.OrdinalIgnoreCase)
-            || File.Exists(file) || Directory.Exists(file))
-            throw new IOException("Choose a new IAM filename.");
+        CadPath.NewFile(file,".iam");
         this.app=app;
         this.parent=parent;
         this.file=file;
@@ -65,10 +62,7 @@ internal sealed class RouteRun : IDisposable
         name=name.Trim();
         if(name.Length==0) return RouteBuilder.NextPath(folder,"Route",".iam");
         if(name.EndsWith(".iam",StringComparison.OrdinalIgnoreCase)) name=name.Substring(0,name.Length-4);
-        if(name.Length==0 || name.EndsWith(".") || name.EndsWith(" ") || name.IndexOfAny(Path.GetInvalidFileNameChars())>=0 ||
-            System.Text.RegularExpressions.Regex.IsMatch(name,@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-            throw new ArgumentException("Enter a valid route name without a folder path.");
+        CadPath.CheckName(name);
         return Path.Combine(folder,name+".iam");
     }
 
@@ -100,7 +94,7 @@ internal sealed class RouteRun : IDisposable
             RouteInfo.MarkAssembly(doc);
             var outlet=place(doc,true);
             var inlet=RouteBuilder.RimAt(def.Occurrences[1],source.Center,source.SelectedDiameter,source.Direction*(-1));
-            if(File.Exists(file) || Directory.Exists(file)) throw new IOException("The route file already exists.");
+            CadPath.NewFile(file,".iam");
             doc.SaveAs(file,false);
             var top=parent.ComponentDefinition;
             var tx=app.TransactionManager.StartTransaction((_Document)parent,"Connect route assembly");
@@ -128,7 +122,9 @@ internal sealed class RouteRun : IDisposable
 
     private void CheckFrame()
     {
-        var transform=instance!.Transformation;
+        if(instance==null || instance.Suppressed || (route!=null && (AssemblyDocument)instance.Definition.Document!=route))
+            throw new InvalidOperationException("The active route is unavailable or was replaced.");
+        var transform=instance.Transformation;
         for(int i=1;i<=3;i++)
             for(int j=1;j<=4;j++)
                 if(Math.Abs(transform.Cell[i,j]-(i==j ? 1d : 0d))>1e-5)
@@ -138,16 +134,18 @@ internal sealed class RouteRun : IDisposable
     internal void Update()
     {
         if(route==null) return;
+        updateFailed=true;
         if(!route.Update2(false) || !parent.Update2(false))
             throw new InvalidOperationException("Check the route constraints before continuing.");
         CheckFrame();
         if(route.Dirty) route.Save2(false);
+        updateFailed=false;
     }
 
     public void Dispose()
     {
         if(route==null) return;
-        try { if(route.Dirty) route.Save2(false); }
+        try { if(!updateFailed && route.Dirty) Update(); }
         finally { route.ReleaseReference(); route=null; }
     }
 }

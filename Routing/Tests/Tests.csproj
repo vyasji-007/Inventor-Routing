@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Connection.cs"/>
+    <Compile Include="..\CadPath.cs"/>
     <Compile Include="..\CatalogMember.cs"/>
     <Compile Include="..\ContentCatalog.cs"/>
     <Compile Include="..\RouteBuilder.cs"/>

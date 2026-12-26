@@ -24,6 +24,15 @@ internal sealed class CatalogPort
 internal sealed class CatalogMember
 {
     internal string FileName { get; }
+    private readonly DateTime modified;
+    private readonly long length;
+    internal void VerifyFile()
+    {
+        CadPath.Existing(FileName,System.IO.Path.GetExtension(FileName));
+        var file=new System.IO.FileInfo(FileName);
+        if(file.Length!=length || file.LastWriteTimeUtc!=modified)
+            throw new InvalidOperationException("The component changed after inspection. Select it again.");
+    }
     internal List<CatalogPort> Ports { get; }=new();
     internal bool IsCustom { get; }
     internal string? FamilyId { get; }
@@ -31,13 +40,18 @@ internal sealed class CatalogMember
 
     internal static CatalogMember OpenComponent(Application app,string path,Connection source)
     {
-        var file=System.IO.Path.GetFullPath(path);
+        var file=path;
         var ext=System.IO.Path.GetExtension(file).ToLowerInvariant();
-        if((ext!=".ipt" && ext!=".iam") || !System.IO.File.Exists(file))
+        if(ext!=".ipt" && ext!=".iam")
             throw new ArgumentException("Choose an existing Inventor part or assembly.");
+        CadPath.Existing(file,ext);
+        if(string.Equals(app.ActiveDocument.FullFileName,file,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("An assembly cannot contain itself.");
         var doc=app.Documents.Open(file,false);
         try
         {
+            if(!string.Equals(doc.FullFileName,file,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Inventor resolved a different component. Check the active project.");
             if(doc==app.ActiveDocument || doc.AllReferencedDocuments.Cast<Document>().Any(d=>d==app.ActiveDocument))
                 throw new InvalidOperationException("A component cannot reference the destination assembly.");
             var item=new CatalogMember(file);
@@ -69,11 +83,17 @@ internal sealed class CatalogMember
         finally { doc.ReleaseReference(); }
     }
 
-    private CatalogMember(string file) { FileName=file; IsCustom=true; }
-
-    internal CatalogMember(string file,PartComponentDefinition def,bool custom=false,string? familyId=null,string? rowId=null)
+    private CatalogMember(string file)
     {
         FileName=file;
+        IsCustom=true;
+        var info=new System.IO.FileInfo(file);
+        length=info.Length;
+        modified=info.LastWriteTimeUtc;
+    }
+
+    internal CatalogMember(string file,PartComponentDefinition def,bool custom=false,string? familyId=null,string? rowId=null) : this(file)
+    {
         IsCustom=custom;
         FamilyId=familyId;
         RowId=rowId;

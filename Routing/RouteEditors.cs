@@ -28,10 +28,10 @@ public sealed partial class Server
 
     private void UnregisterEditors()
     {
-        input.OnDoubleClick-=DoubleClick;
-        editPart.OnExecute-=EditSelected;
-        changeSize.OnExecute-=SizeSelected;
-        insertInline.OnExecute-=InsertSelected;
+        if(input!=null) Disconnect(()=>input.OnDoubleClick-=DoubleClick);
+        if(editPart!=null) Disconnect(()=>editPart.OnExecute-=EditSelected);
+        if(changeSize!=null) Disconnect(()=>changeSize.OnExecute-=SizeSelected);
+        if(insertInline!=null) Disconnect(()=>insertInline.OnExecute-=InsertSelected);
         input=null!;
         editPart=changeSize=insertInline=null!;
     }
@@ -64,9 +64,10 @@ public sealed partial class Server
     {
         handling=HandlingCodeEnum.kEventNotHandled;
         if(panel!=null || creating || stopping || button!=MouseButtonEnum.kLeftMouseButton ||
-            keys!=ShiftStateEnum.kShiftStateNone || selected.Count!=1) return;
+            keys!=ShiftStateEnum.kShiftStateNone) return;
         try
         {
+            if(selected==null || selected.Count!=1) return;
             if(app.ActiveDocument is not AssemblyDocument top || app.ActiveEditDocument!=app.ActiveDocument) return;
             var item=Native(selected[1]);
             if(item!=null && point!=null && device==SelectionDeviceEnum.kGraphicsWindowSelection &&
@@ -105,7 +106,7 @@ public sealed partial class Server
                 if(picked==null) return;
                 item=Native(picked);
             }
-            if(Kind(item)=="") throw new InvalidOperationException("Select an individual component in a Routing 6.3 assembly.");
+            if(Kind(item)=="") throw new InvalidOperationException("Select an individual component in a Routing assembly.");
             Edit(top,item!,operation);
         }
         catch(Exception ex) { ShowError(ex); }
@@ -196,6 +197,7 @@ public sealed partial class Server
         using var lookup=new ContentCatalog(app);
         var member=CatalogBrowser.Retrieve(this,lookup,row);
         if(member==null) return;
+        member.VerifyFile();
         if(string.Equals(member.FileName,((PartDocument)item.Definition.Document).FullFileName,StringComparison.OrdinalIgnoreCase)) return;
         Modify(top,route,"Change Size",()=>{
             item.Replace2(member.FileName,false,false,false);

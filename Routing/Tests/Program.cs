@@ -32,7 +32,19 @@ internal static class Program
                     try { RouteRun.FileName(root,name); throw new Exception("Accepted "+name); }
                     catch(ArgumentException) {}
                 }
-                Console.WriteLine("PASS route filenames, collisions and path validation.");
+                foreach(var unsafePath in new[]{@"C:\..\x.ipt",@"C:\a.ipt:other.ipt",@"\\?\C:\file.ipt",
+                    @"C:\folder\NUL.ipt",@"\\.\pipe\x.ipt",@"C:foo.ipt",@"C:\a.exe","a.ipt"})
+                {
+                    try { CadPath.Check(unsafePath,".ipt"); throw new Exception("Unsafe path accepted"); }
+                    catch(ArgumentException) {}
+                    catch(System.IO.IOException) {}
+                }
+                CadPath.Check(@"\\server\projects\Engineering\Valve A.ipt",".ipt");
+                CadPath.Check(@"D:\Werk\Überlauf 01.iam",".iam");
+                CadPath.NewFile(Path.Combine(root,"New.iam"),".iam");
+                try { CadPath.NewFile(first,".iam"); throw new Exception("Overwrite accepted"); }
+                catch(System.IO.IOException) {}
+                Console.WriteLine("PASS route filenames, collisions, UNC shares, Unicode and unsafe paths.");
             }
             finally
             {
@@ -199,7 +211,7 @@ internal static class Program
                     finally { System.IO.File.Delete(scratch); }
                 }
                 Check(plugin.Activated,"Routing did not load automatically.");
-                Check(plugin.Location.EndsWith("InventorRouting.Step6.3.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                Check(plugin.Location.EndsWith("InventorRouting.dll",StringComparison.OrdinalIgnoreCase),"Wrong build loaded.");
                 string folder = System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Session-"+Guid.NewGuid().ToString("N"))).FullName;
                 string file = Path.Combine(folder,"Test.iam");
                 Console.WriteLine("UI test "+folder);

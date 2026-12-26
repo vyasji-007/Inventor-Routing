@@ -32,22 +32,19 @@ internal sealed class RouteBuilder
     {
         var port = segment.Inlet;
         if (!assembly.IsModifiable) throw new InvalidOperationException("The assembly is not editable.");
-        if (!string.Equals(Path.GetExtension(path), ".ipt", StringComparison.OrdinalIgnoreCase) ||
-            !Path.IsPathRooted(path) || File.Exists(path) || Directory.Exists(path))
-            throw new IOException("Choose a new IPT filename.");
+        CadPath.NewFile(path,".ipt");
         if (assembly.RequiresUpdate && !assembly.Update2(false))
             throw new InvalidOperationException("Update the assembly before routing.");
         port.CheckedEdge();
         var template = app.FileManager.GetTemplateFile(DocumentTypeEnum.kPartDocumentObject,
             SystemOfMeasureEnum.kMetricSystemOfMeasure);
         var part = (PartDocument)app.Documents.Add(DocumentTypeEnum.kPartDocumentObject, template, false);
-        bool saved = false, placed = false;
+        bool placed = false;
         try
         {
             BuildPart(part,segment);
-            if (File.Exists(path)) throw new IOException("Part filename is already in use.");
+            CadPath.NewFile(path,".ipt");
             part.SaveAs(path,false);
-            saved = true;
             var outlet = Place(assembly,segment,path,first);
             placed = true;
             return outlet;
@@ -56,11 +53,7 @@ internal sealed class RouteBuilder
         {
             // An inserted occurrence holds the part open. Release only our invisible document.
             if (placed) part.ReleaseReference();
-            else
-            {
-                part.Close(true);
-                if (saved) File.Delete(path);
-            }
+            else part.Close(true); // Never delete a path that another process could have replaced.
         }
     }
 
@@ -231,6 +224,7 @@ internal sealed class RouteBuilder
         if (!assembly.IsModifiable || (assembly.RequiresUpdate && !assembly.Update2(false)))
             throw new InvalidOperationException("Update the assembly and check edit access before routing.");
         var port=plan.Source;
+        plan.Member.VerifyFile();
         var source=port.CheckedEdge();
         var def=assembly.ComponentDefinition;
         var tx=app.TransactionManager.StartTransaction((_Document)assembly,"Place Content Center fitting");
@@ -340,6 +334,7 @@ internal sealed class RouteBuilder
 
     internal static Edge RimAt(ComponentOccurrence part,XYZ center,double diameter,XYZ? outward=null)
     {
+        Edge? match=null;
         foreach(var body in Bodies(part))
         foreach (Edge rim in body.Edges)
             if (rim.GeometryType==CurveTypeEnum.kCircleCurve && rim.Geometry is Circle c &&
@@ -350,8 +345,10 @@ internal sealed class RouteBuilder
                     var end=Connection.Read(rim,true);
                     if(!end.CanCreate || (end.Direction-outward.Value).Length>Tolerance) continue;
                 }
-                return rim;
+                if(match!=null)
+                    throw new InvalidOperationException("Multiple edges match this connection. Choose an unambiguous port.");
+                match=rim;
             }
-        throw new InvalidOperationException("The part does not match the confirmed position or direction.");
+        return match ?? throw new InvalidOperationException("The part does not match the confirmed position or direction.");
     }
 }

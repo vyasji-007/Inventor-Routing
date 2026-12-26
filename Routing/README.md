@@ -1,4 +1,4 @@
-# Routing for Inventor 2026 — Case 2.0, Step 6.3
+# Routing 1.0 for Autodesk Inventor
 
 Drag an edge or corner of the Routing panel or Content Center browser to resize it. Routing keeps your chosen width as you move between steps. Increase the browser height to show more families and member rows.
 
@@ -24,7 +24,7 @@ Expand the route assembly in the browser. Double-click a generated Straight or r
 
 Double-click a routed Content Center occurrence or choose **Change Size**. Search for a row in the original family. For a custom family, provide the parameters and choose a new file. The change applies to the selected occurrence in the route. Adjacent diameters stay unchanged. Check each mating connection and the member specification before saving.
 
-These editors identify components by attributes written by Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
+These editors identify components by attributes written by Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
 
 ## Content Center
 
@@ -71,7 +71,11 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Step 6.3 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Routing 1.0 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. The host UI and API were not tested for 1.0. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+
+## File handling
+
+Use trusted project folders and Content Center libraries. Select regular IPT or IAM files, including accessible project shares. Routing rejects device paths, alternate data streams and linked input files. If a placement fails after saving, its file may remain on disk. Review unreferenced files before removing them.
 
 ## Tests
 
