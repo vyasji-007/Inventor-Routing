@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace Routing;
 
-internal sealed class CatalogBrowser : Form
+internal sealed class CatalogBrowser : RoutingWindow
 {
     private readonly ContentCatalog catalog;
     private readonly Connection source;
@@ -22,19 +22,14 @@ internal sealed class CatalogBrowser : Form
     {
         this.catalog=catalog;
         this.source=source;
-        AutoScaleDimensions=new SizeF(96,96);
-        AutoScaleMode=AutoScaleMode.Dpi;
-        Font=new Font("Segoe UI",10);
         ForeColor=Color.FromArgb(24,46,62);
         BackColor=Color.White;
         Text="Routing — Content Center";
         StartPosition=FormStartPosition.CenterParent;
-        FormBorderStyle=FormBorderStyle.FixedDialog;
-        ShowInTaskbar=MaximizeBox=MinimizeBox=false;
-        ClientSize=new Size(720,587);
+        FormBorderStyle=FormBorderStyle.Sizable;
         Label Caption(string text,int x,int y,int w,int h=24)
         {
-            var label=new Label {Text=text, UseMnemonic=false};
+            var label=new Label {Text=text, UseMnemonic=false, AutoEllipsis=true};
             label.SetBounds(x,y,w,h);
             Controls.Add(label);
             return label;
@@ -55,6 +50,8 @@ internal sealed class CatalogBrowser : Form
         category.DropDownStyle=standard.DropDownStyle=ComboBoxStyle.DropDownList;
         familyFilter=Input<TextBox>("Find family",472,70,230);
         families=Input<ListBox>("Fitting families",18,109,684,128);
+        families.IntegralHeight=false;
+        families.Height=128;
         families.HorizontalScrollbar=true;
         library=Caption("",18,244,535,41);
         library.Font=new Font(Font.FontFamily,9);
@@ -63,6 +60,8 @@ internal sealed class CatalogBrowser : Form
         Caption("Filter by size, designation or material",18,290,336);
         rowFilter=Input<TextBox>("Find member",358,286,344);
         rows=Input<ListBox>("Member rows",18,322,684,152);
+        rows.IntegralHeight=false;
+        rows.Height=152;
         rows.HorizontalScrollbar=true;
         status=Caption("",18,475,684,52);
         status.Font=new Font(Font.FontFamily,9);
@@ -87,8 +86,19 @@ internal sealed class CatalogBrowser : Form
         rows.SelectedIndexChanged+=(_,_)=>inspect.Enabled=rows.SelectedItem!=null;
         inspect.Click+=(_,_)=>Run(Inspect);
         rows.DoubleClick+=(_,_)=>Run(Inspect);
+        CaptureLayout(720,720,800);
+        FitPage(587);
         int preferred=catalog.Categories.FindIndex(n=>n.InternalName==ContentCatalog.Elbows);
         category.SelectedIndex=Math.Max(0,preferred);
+    }
+
+    protected override void Expand(Control control,Rectangle rect,int extra,ref int top,ref int height)
+    {
+        int split = extra/2;
+        if (rect.Top > 322) top += extra;
+        else if (rect.Top > 109) top += split;
+        if (control == families) height += split;
+        if (control == rows) height += extra-split;
     }
 
     private void Run(Action action)

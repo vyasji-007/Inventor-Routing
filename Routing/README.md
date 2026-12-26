@@ -1,4 +1,6 @@
-# Routing for Inventor 2026 — Case 2.0, Step 6
+# Routing for Inventor 2026 — Case 2.0, Step 6.1
+
+Drag an edge or corner of the Routing panel or Content Center browser to resize it. Routing keeps your chosen width as you move between steps. Increase the browser height to show more families and member rows.
 
 ## Create a connected run
 
@@ -52,7 +54,7 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Step 6 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Step 6.1 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. Replace the existing Routing manifest when upgrading. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## Tests
 

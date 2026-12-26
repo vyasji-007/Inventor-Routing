@@ -6,9 +6,9 @@ Step 6 places actual standard members from the active project's fitting librarie
 
 The Custom/Fabricated controls retain Step 5 Straight, adjustable elbows and reducers. They also work without a Content Center library.
 
-## Install Step 6
+## Install Step 6.1
 
-1. Download [the Step 6 ZIP](Release/Case2.0%20-%20Routing%20Step%206%20-%202026.zip) using **Download raw file** on GitHub.
+1. Download [the Step 6.1 ZIP](Release/Case2.0%20-%20Routing%20Step%206.1%20-%202026.zip) using **Download raw file** on GitHub.
 2. Close Inventor. Extract the InventorRouting folder into `%APPDATA%\Autodesk\Inventor 2026\Addins`. Replace the previous Routing manifest if upgrading.
 3. Open an assembly and select **Assemble → Routing → Route Start**.
 
@@ -16,6 +16,7 @@ The Custom/Fabricated controls retain Step 5 Straight, adjustable elbows and red
 
 ## Earlier releases
 
+- [Step 6 — Content Center integration](Release/Case2.0%20-%20Routing%20Step%206%20-%202026.zip)
 - [Step 5 — Concentric and eccentric reducers](Release/Case2.0%20-%20Routing%20Step%205%20-%202026.zip)
 - [Step 4 — Adjustable elbow angles and radii](Release/Case2.0%20-%20Routing%20Step%204%20-%202026.zip)
 - [Step 3 — Continuous routing and 90° elbows](Release/Case2.0%20-%20Routing%20Step%203%20-%202026.zip)

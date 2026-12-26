@@ -141,10 +141,33 @@ internal static class CatalogTests
         doc.SelectSet.Select(edge);
         app.CommandManager.ControlDefinitions["Routing.Start"].Execute();
         var panel=Find(frame,"Routing — Start point");
+        void Enlarge(AutomationElement window)
+        {
+            var bounds=window.Current.BoundingRectangle;
+            var transform=(TransformPattern)window.GetCurrentPattern(TransformPattern.Pattern);
+            Check(transform.Current.CanResize,"Window is fixed.");
+            if(transform.Current.CanMove)
+                transform.Move(Math.Max(0,bounds.X-120),Math.Max(0,bounds.Y-60));
+            transform.Resize(bounds.Width+120,bounds.Height+60);
+            Thread.Sleep(400);
+            var resized=window.Current.BoundingRectangle;
+            Check(resized.Width>bounds.Width && resized.Height>bounds.Height,"Resize failed.");
+            Console.WriteLine($"Resized {window.Current.Name} from {bounds} to {resized}");
+        }
+        var before=Find(panel,"Confirm direction").Current.BoundingRectangle;
+        Enlarge(panel);
+        var panelWidth=panel.Current.BoundingRectangle.Width;
+        Check(Find(panel,"Confirm direction").Current.BoundingRectangle.Width>before.Width,"Button did not expand.");
         Click(panel,"Confirm direction");
+        Check(panel.Current.BoundingRectangle.Width==panelWidth,"Width reset after direction confirmation.");
         Find(panel,"Custom/Fabricated");
         Click(panel,"Content Center");
         var browser=Find(frame,"Routing — Content Center");
+        var searchWidth=Find(browser,"Find family").Current.BoundingRectangle.Width;
+        var rowsHeight=Find(browser,"Member rows").Current.BoundingRectangle.Height;
+        Enlarge(browser);
+        Check(Find(browser,"Find family").Current.BoundingRectangle.Width>searchWidth,"Filter did not expand.");
+        Check(Find(browser,"Member rows").Current.BoundingRectangle.Height>rowsHeight,"Rows did not expand.");
         Click(browser,"Cancel");
         Check(def.Occurrences.Count==1,"Cancel changed the assembly.");
         Click(panel,"Content Center");
@@ -156,12 +179,20 @@ internal static class CatalogTests
         var row=list.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem));
         ((SelectionItemPattern)row.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
         Click(browser,"Check ports");
-        Find(panel,"Matching inlet");
+        Check(panel.Current.BoundingRectangle.Width==panelWidth,"Width reset on fitting selection.");
+        foreach(var label in new[]{"Matching inlet","Continue from","Roll (degrees)","Place fitting"})
+        {
+            var field=Find(panel,label).Current;
+            Check(!field.IsOffscreen && panel.Current.BoundingRectangle.Contains(field.BoundingRectangle),label+" clipped.");
+        }
         Click(panel,"+90°");
         Click(panel,"Place fitting");
         Find(panel,"Finish");
         Check(def.Occurrences.Count==2 && ((PartComponentDefinition)def.Occurrences[2].Definition).IsContentMember,"Not a standard member.");
         Click(panel,"Straight");
+        var length=Find(panel,"Straight length (mm)").Current.BoundingRectangle;
+        Enlarge(panel);
+        Check(Find(panel,"Straight length (mm)").Current.BoundingRectangle.Width>length.Width,"Length field did not expand.");
         Click(panel,"Back");
         Click(panel,"Finish");
         doc.Close(true);

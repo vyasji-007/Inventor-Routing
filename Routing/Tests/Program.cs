@@ -174,7 +174,7 @@ internal static class Program
                     finally { System.IO.File.Delete(scratch); }
                 }
                 Check(plugin.Activated,"Routing did not load automatically.");
-                Check(plugin.Location.EndsWith("InventorRouting.Step6.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
+                Check(plugin.Location.EndsWith("InventorRouting.Step6.1.dll",StringComparison.OrdinalIgnoreCase),"Old build loaded.");
                 string folder = System.IO.Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Session-"+Guid.NewGuid().ToString("N"))).FullName;
                 string file = Path.Combine(folder,"Test.iam");
                 Console.WriteLine("UI test "+folder);
@@ -229,11 +229,27 @@ internal static class Program
                     }
                     if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
                 }
+                void CheckInputs(params string[] labels)
+                {
+                    var bounds=dialog.Current.BoundingRectangle;
+                    var edits=dialog.FindAll(TreeScope.Children,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit))
+                        .Cast<AutomationElement>().ToArray();
+                    double bottom=0;
+                    foreach(string label in labels)
+                    {
+                        var input=edits.Single(e=>e.Current.Name==label).Current;
+                        var box=input.BoundingRectangle;
+                        Check(!input.IsOffscreen && bounds.Contains(box) && box.Width>0 && box.Height>0 &&
+                            box.Top>=bottom,label+" is clipped or overlaps another input.");
+                        bottom=box.Bottom;
+                    }
+                }
                 if(reducers)
                 {
                     const string axial = "Axial length (mm)", od = "Outlet OD (mm)", id = "Outlet ID (mm)";
                     Press("Reducer");
                     Press("Eccentric");
+                    CheckInputs(axial,od,id);
                     SetSize(axial,"100");
                     SetSize(od,"40");
                     SetSize(id,"41");
@@ -315,6 +331,7 @@ internal static class Program
                 Press("Create Straight");
                 CheckContinue(3);
                 Press("Elbow");
+                CheckInputs(angleBox,radiusBox);
                 Check(Near(Input(angleBox),90) && Near(Input(radiusBox),93),"Unexpected defaults.");
                 foreach(double degrees in new[] {22.5,30,45,60,90,135,180})
                 {

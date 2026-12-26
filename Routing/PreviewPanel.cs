@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace Routing;
 
-internal sealed class PreviewPanel : Form
+internal sealed class PreviewPanel : RoutingWindow
 {
     private enum Step { Start, Next, Straight, Bend, Reducer, Member }
     private readonly Label outer, inner, message, dimension, rollLabel;
@@ -43,15 +43,11 @@ internal sealed class PreviewPanel : Form
     internal PreviewPanel()
     {
         Text = "Routing — Start point";
-        AutoScaleDimensions = new SizeF(96,96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        Font = new Font("Segoe UI",10);
         ForeColor = Ink;
         BackColor = Color.White;
-        FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ShowInTaskbar = false;
-        ClientSize = new Size(360,168);
         KeyPreview = true;
         Caption("OD",16,12,155,21).ForeColor = Accent;
         Caption("ID",188,12,155,21).ForeColor = Accent;
@@ -138,7 +134,20 @@ internal sealed class PreviewPanel : Form
         roll.ValueChanged += (_,_)=>UpdatePreview();
         AcceptButton = primary;
         KeyDown += (_,e)=> { if (e.KeyCode==Keys.Escape) { e.SuppressKeyPress=true; Close(); } };
+        CaptureLayout(360,404,448);
         ResetPreview("Select a circular edge on a flat, hollow end.");
+    }
+
+    protected override void Expand(Control control,Rectangle rect,int extra,ref int top,ref int height)
+    {
+        if (control == primary || control == secondary || control == reducer || control == finish)
+            top += extra;
+        else if (step == Step.Member && rect.Top >= 108)
+            top += extra;
+        else if (step == Step.Next && rect.Top >= 104)
+            top += extra;
+        else if (control == message || control == memberName || control == reducerNote)
+            height += extra;
     }
 
     private Button ActionButton(string text,EventHandler click)
@@ -166,32 +175,26 @@ internal sealed class PreviewPanel : Form
         if(!standard) member=null;
         bool choice = step==Step.Next, bend = step==Step.Bend, straight = step==Step.Straight;
         bool reducing = step==Step.Reducer;
-        int ScalePx(int n) => (int)Math.Round(n*DeviceDpi/96.0);
-        int row = ScalePx(reducing || standard ? 312 : choice ? 173 : bend ? 273 : 116);
-        ClientSize = new Size(ScalePx(360),row+ScalePx(choice && Continuing ? 96 : 52));
-        if (Visible)
-        {
-            var area = Screen.FromControl(this).WorkingArea;
-            Top = Math.Max(area.Top,Math.Min(Top,area.Bottom-Height));
-        }
-        primary.SetBounds(ScalePx(choice?16:155),row,ScalePx(choice?106:189),ScalePx(37));
-        secondary.SetBounds(ScalePx(choice?127:16),row,ScalePx(choice?106:130),ScalePx(37));
-        reducer.SetBounds(ScalePx(238),row,ScalePx(106),ScalePx(37));
-        finish.SetBounds(ScalePx(16),row+ScalePx(44),ScalePx(328),ScalePx(37));
-        rotate.SetBounds(ScalePx(235),ScalePx(229),ScalePx(109),ScalePx(32));
+        int row = reducing || standard ? 312 : choice ? 173 : bend ? 273 : 116;
+        Position(primary,choice?16:155,row,choice?106:189,37);
+        Position(secondary,choice?127:16,row,choice?106:130,37);
+        Position(reducer,238,row,106,37);
+        Position(finish,16,row+44,328,37);
+        Position(rotate,235,229,109,32);
         finish.Visible = choice && Continuing;
         browse.Visible = customLabel.Visible = choice;
         memberName.Visible = inletLabel.Visible = exitLabel.Visible = standard;
         memberNote.Visible = inlets.Visible = exits.Visible = standard;
-        message.Height = ScalePx(choice ? 35 : 44);
+        Position(message,16,68,328,choice ? 35 : 44);
         reducer.Visible = choice;
         concentric.Visible = eccentric.Visible = reducing;
         outletODLabel.Visible = outletIDLabel.Visible = outletOD.Visible = outletID.Visible = reducing;
         reducerNote.Visible = reducing;
         angleLabel.Visible = angle.Visible = shortRadius.Visible = longRadius.Visible = bend;
         foreach (var button in angleButtons) button.Visible = bend;
-        dimension.Top = ScalePx(reducing ? 112 : bend ? 155 : 76);
-        size.Top = ScalePx(reducing ? 109 : bend ? 152 : 73);
+        int inputTop = reducing ? 109 : bend ? 152 : 73;
+        Position(dimension,16,inputTop+3,177,26);
+        Position(size,198,inputTop,146,26);
         rollLabel.Visible = roll.Visible = rotate.Visible = bend || reducing || standard;
         dimension.Visible = size.Visible = straight || bend || reducing;
         message.Visible = step==Step.Start || choice;
@@ -206,6 +209,7 @@ internal sealed class PreviewPanel : Form
         dimension.Text = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Length (mm)";
         size.AccessibleName = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Straight length (mm)";
         roll.Enabled = rotate.Enabled = true;
+        FitPage(row+(choice && Continuing ? 96 : 52));
         if (standard)
         {
             memberName.Text=System.IO.Path.GetFileNameWithoutExtension(member!.FileName);
