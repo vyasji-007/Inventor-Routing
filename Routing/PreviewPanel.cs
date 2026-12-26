@@ -35,7 +35,11 @@ internal sealed class PreviewPanel : RoutingWindow
     private TextBox? lastField;
     private readonly Button parameterButton;
     private string memberHint="";
-    private readonly Button secondary, primary, finish, rotate;
+    private readonly Button secondary, primary, finish, rotate, cancel, sources;
+    private readonly ComboBox fittingType=new() {DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Replacement type"};
+    internal string FittingType=>step==Step.Member && fittingType.Visible && fittingType.SelectedIndex>0
+        ? fittingType.Text : "";
+    internal event Action? FinishRequested, SourcesRequested;
     private Step step;
     private Connection? port;
     private string lastLength = "", lastRadius = "", lastAngle = "90";
@@ -146,7 +150,12 @@ internal sealed class PreviewPanel : RoutingWindow
         memberNote.Font = new Font(Font.FontFamily,9);
         inlets.SelectedIndexChanged += (_,_)=>RefreshExits();
         exits.SelectedIndexChanged += (_,_)=>UpdatePreview();
-        finish = ActionButton("Finish",(_,_)=>Close());
+        finish = ActionButton("Finish",(_,_)=>FinishRequested?.Invoke());
+        cancel = ActionButton("Cancel",(_,_)=>Close());
+        sources = ActionButton("Finish parts…",(_,_)=>SourcesRequested?.Invoke());
+        fittingType.Items.Add("Keep custom part");
+        fittingType.Items.AddRange(FinishSources.Kinds);
+        Controls.Add(fittingType);
         angle.TextChanged += (_,_)=>UpdateBend();
         size.TextChanged += (_,_)=>UpdatePreview();
         roll.TextChanged += (_,_)=>UpdatePreview();
@@ -156,9 +165,10 @@ internal sealed class PreviewPanel : RoutingWindow
         var parameter=ActionButton("fx",(_,_)=>{
             var field=new[]{size,angle,outletOD,outletID,roll}.FirstOrDefault(b=>b.Visible && b.Enabled && b==lastField)
                 ?? new[]{angle,size,roll}.FirstOrDefault(b=>b.Visible && b.Enabled);
-            if(field!=null) fx.Pick(field);
+            fx.Edit(this,field);
+            if(!IsDisposed && port!=null)UpdatePreview();
         });
-        parameter.AccessibleName="Insert assembly parameter";
+        parameter.AccessibleName="Edit or insert assembly parameter";
         parameter.SetBounds(302,12,42,32);
         parameterButton=parameter;
         foreach(var field in new[]{size,angle,roll,outletOD,outletID}) field.Enter+=(_,_)=>lastField=field;
@@ -168,7 +178,7 @@ internal sealed class PreviewPanel : RoutingWindow
 
     protected override void Expand(Control control,Rectangle rect,int extra,ref int top,ref int height)
     {
-        if (control == primary || control == secondary || control == reducer || control == finish)
+        if (control == primary || control == secondary || control == reducer || control == finish || control==cancel || control==sources || control==fittingType)
             top += extra;
         else if (control==routeLabel || control==routeName)
             top += extra;
@@ -209,7 +219,15 @@ internal sealed class PreviewPanel : RoutingWindow
         Position(primary,choice?16:155,row,choice?106:189,37);
         Position(secondary,choice?127:16,row,choice?106:130,37);
         Position(reducer,238,row,106,37);
-        Position(finish,16,row+44,328,37);
+        bool custom=standard && member?.FamilyId==null;
+        fittingType.Visible=custom;
+        if(custom) fittingType.SelectedIndex=0;
+        Position(fittingType,16,row+45,328,30);
+        int footer=row+(custom?83:44);
+        Position(sources,16,footer,132,37);
+        Position(finish,153,footer,91,37);
+        Position(cancel,249,footer,95,37);
+        sources.Visible=choice;
         Position(rotate,235,229,109,32);
         finish.Visible = choice && Continuing;
         browse.Visible = component.Visible = customLabel.Visible = choice;
@@ -239,9 +257,9 @@ internal sealed class PreviewPanel : RoutingWindow
         dimension.ForeColor = Ink;
         dimension.Text = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Length (mm)";
         size.AccessibleName = reducing ? "Axial length (mm)" : bend ? "Centerline radius (mm)" : "Straight length (mm)";
-        parameterButton.Visible=straight || reducing || bend || standard;
+        parameterButton.Visible=true;
         roll.Enabled = rotate.Enabled = true;
-        FitPage(row+(choice && Continuing ? 96 : 52));
+        FitPage(footer+51);
         if (standard)
         {
             memberName.Text=System.IO.Path.GetFileNameWithoutExtension(member!.FileName);

@@ -104,14 +104,50 @@ internal sealed class RouteRun : IDisposable
         return Path.Combine(folder,name+".iam");
     }
 
+    internal readonly List<(string Name,string Kind,string File)> Pending=new();
+    internal int Unavailable { get; private set; }
+
+    private Connection Track(Connection outlet,string kind)
+    {
+        if(Fit.Eligible(kind))
+        {
+            // Placement is already committed. A stale proxy must not cause the user to place it twice.
+            try
+            {
+                var occurrence=outlet.CheckedEdge().ContainingOccurrence;
+                Pending.Add((occurrence.Name,kind,((Document)occurrence.Definition.Document).FullFileName));
+            }
+            catch(Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); Unavailable++; }
+        }
+        return outlet;
+    }
+
+    internal Replacement Resolve((string Name,string Kind,string File) request)
+    {
+        CheckFrame();
+        var target=new Replacement(route!.ComponentDefinition.Occurrences.ItemByName[request.Name],request.Kind);
+        if(target.Path!=request.File)throw new InvalidOperationException("Fitting replaced during routing.");
+        return target;
+    }
+
+    internal void Substitute(Replacement target,CatalogMember member,Fit fit)
+    {
+        CheckFrame();
+        if(app.ActiveDocument!=(_Document)parent || app.ActiveEditDocument!=app.ActiveDocument ||
+           route!.ReferencingDocuments.Count!=1 || parent.ComponentDefinition.Occurrences.AllReferencedOccurrences[route].Count!=1)
+            throw new InvalidOperationException("Return to the unshared route in the main assembly.");
+        target.Apply(app,parent,route,instance!,member,fit,CheckFrame);
+    }
+
     internal Connection Add(Segment segment)
     {
         string path=RouteBuilder.NextPath(Path.GetDirectoryName(file)!,segment.Prefix);
-        return Append(segment.Inlet,segment.Inlet.OD!.Value,(doc,first)=>new RouteBuilder(app,trim).Create(doc,segment,path,first));
+        return Track(Append(segment.Inlet,segment.Inlet.OD!.Value,(doc,first)=>new RouteBuilder(app,trim).Create(doc,segment,path,first)),segment.Prefix);
     }
 
-    internal Connection Add(CatalogPlacement plan) =>
-        Append(plan.Source,plan.Inlet.OD,(doc,first)=>new RouteBuilder(app,trim).PlaceCatalog(doc,plan,first));
+    internal Connection Add(CatalogPlacement plan,string kind="") =>
+        Track(Append(plan.Source,plan.Inlet.OD,(doc,first)=>new RouteBuilder(app,trim).PlaceCatalog(doc,plan,first)),
+            plan.Member.FamilyId==null ? kind : "");
 
     private Connection Append(Connection source,double inletOD,Func<AssemblyDocument,bool,Connection> place)
     {

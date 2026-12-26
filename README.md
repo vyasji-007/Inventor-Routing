@@ -1,16 +1,34 @@
-# Routing 1.3
+# Routing 1.4
 
 Routing is a C# add-in for Autodesk Inventor 2026 on Windows. Choose **Content Center** or **Custom/Fabricated** after confirming a circular connection. Switch sources at each free end.
 
-Routing 1.3 creates a separate IAM for each run. Enter a name at **Start point** or leave it blank for **Route-001**, **Route-002** and so on. Choose **Custom component** for IPT or IAM valves and instruments. After finishing, double-click a routed part to edit it or use the **Edit Route Part**, **Change Size** and **Insert Inline** ribbon commands.
+Routing 1.4 creates a separate IAM for each run. Enter a name at **Start point** or leave it blank for **Route-001**, **Route-002** and so on. Choose **Custom component** for IPT or IAM valves and instruments. After finishing, double-click a routed part to edit it or use the **Edit Route Part**, **Change Size** and **Insert Inline** ribbon commands.
 
-Routing loads Content Center only when you open the browser. It reuses a per-project library index across routes and sessions. Use **Refresh libraries** after a library change. Finish the run to save placements after the initial IAM. Filter available families by library, category path, organization or standard, then search the size and material rows. Use standard members directly or supply custom parameters and save a new IPT. Verify both ports before placement, especially when Routing identifies them from geometry.
+Routing loads Content Center when browsing or matching fittings on Finish. It reuses a per-project library index across routes and sessions. Use **Refresh libraries** after a library change. Finish the run to save placements after the initial IAM. Filter available families by library, category path, organization or standard, then search the size and material rows. Use standard members directly or supply custom parameters and save a new IPT. Verify both ports before placement, especially when Routing identifies them from geometry.
 
 The Custom/Fabricated controls include Straight, adjustable elbows and reducers. They also work without a Content Center library.
 
-## Install Routing 1.3
+## Finish parts
 
-1. Download [the Routing 1.3 ZIP](Release/Routing%201.3.zip) using **Download raw file** on GitHub.
+Choose **Finish** to check new fabricated elbows and reducers. Straights, existing library components and the retained section of a reroute are excluded. A custom component defaults to **Keep custom part**. For a custom fitting, choose its type on the port page to include it. This supports tees, flanges, bends, wyes and crosses supplied as components. Keep valves and instruments unclassified.
+
+Use **Finish parts…** at the first component or a free end to narrow the search for this run.
+
+- Choose a fitting type, then **Content Center**. Select **Use family** to search a standard family, or select a specific size using **Show sizes** and **Check ports**. Custom families require an explicit row and values.
+- **Company IPTs…** accepts one or more trusted local parts, including files retrieved through Vault. Specific parts replace a family choice for that type and vice versa. Choose **Apply** to retain the list for this run.
+- Without a selection, Routing searches matching English category names in the active project. Use an explicit family or part for localized or company-specific category names. The automatic table filter looks for OD values in numeric data and limits generation to 12 candidate rows per size and type. If the search is too broad, select an approved family or a specific part. Content Center retrieval can create files in its configured cache.
+
+Finish saves the route before trying replacements. It checks the outside diameters, positions, directions and number of circular ports. ID and wall thickness may differ. A match must preserve the route without resizing adjacent parts. A missing, ambiguous or unsolved match leaves the fabricated fitting in place with a warning. Review the specification, material, end preparation and clearance before use. Original IPT files remain on disk. Save the main assembly separately.
+
+**Cancel**, Esc and closing the routing panel discard the pending preview and keep placed components. Only **Finish** starts library replacement. Cancel during matching stops at the next safe point between operations. Already committed replacements remain. A running Inventor API call must return first.
+
+## Edit fx
+
+Open **fx** from the routing panel or press F2 in a dimension field. Select a numeric user parameter in the main assembly, edit the expression and choose **Apply to assembly**. Inventor evaluates the expression and updates dependents. The other numeric parameter types are available for insertion only. **Insert** adds the parameter name to the active field. Cancel discards unapplied edits. A confirmed assembly edit is independent of route cancellation.
+
+## Install Routing 1.4
+
+1. Download [the Routing 1.4 ZIP](Release/Routing%201.4.zip) using **Download raw file** on GitHub.
 2. Close Inventor. Extract the InventorRouting folder into `%APPDATA%\Autodesk\Inventor 2026\Addins`. Use the matching year folder for another installation. Keep only one active Routing manifest per host. Follow your organization’s add-in trust policy.
 3. Open an assembly and select **Assemble → Routing → Route Start**.
 
@@ -26,6 +44,7 @@ The Custom/Fabricated controls include Straight, adjustable elbows and reducers.
 
 ## Earlier releases
 
+- [Routing 1.3 working version](Release/Routing%201.3.zip) · [Source](https://github.com/vyasji-007/Inventor-Routing/tree/v1.3)
 - [Routing 1.2](Release/Routing%201.2.zip)
 
 - [Routing 1.1](Release/Routing%201.1.zip)
@@ -35,9 +54,9 @@ The Custom/Fabricated controls include Straight, adjustable elbows and reducers.
 
 ## Compatibility and security
 
-Routing 1.3 uses the Inventor 2026 API and targets .NET 8 on Windows x64. It also compiles against .NET 10 using the same API reference. [Autodesk expects .NET 8 add-ins to remain compatible with Inventor 2027](https://blog.autodesk.io/net-compatibility-for-autodesk-inventor-2027-add-ins-what-developers-need-to-know/). No Inventor runtime tests were performed for 1.3. Validate each target host, project and library before production use.
+Routing 1.4 uses the Inventor 2026 API and targets .NET 8 on Windows x64. [Autodesk expects .NET 8 add-ins to remain compatible with Inventor 2027](https://blog.autodesk.io/net-compatibility-for-autodesk-inventor-2027-add-ins-what-developers-need-to-know/). No Inventor runtime tests were performed for 1.4. Validate each target host, project and library before production use.
 
-The package is unsigned. Verify the ZIP against the [SHA-256 checksum](Release/Routing%201.3.zip.sha256) published with this revision. Use trusted CAD files, templates and libraries. Existing files can contain rules or external references that Inventor processes. The add-in does not change Inventor security settings. Do not place untrusted DLLs in the add-in folder.
+The package is unsigned. Verify the ZIP against the [SHA-256 checksum](Release/Routing%201.4.zip.sha256) published with this revision. Use trusted CAD files, templates and libraries. Existing files can contain rules or external references that Inventor processes. The add-in does not change Inventor security settings. Do not place untrusted DLLs in the add-in folder.
 
 ## Build and test
 
@@ -50,7 +69,7 @@ dotnet build Routing/Tests/Tests.csproj -c Release
 
 Set `-p:InventorYear=2027` or `-p:InventorBin=<path>` when building against another installed interop assembly. The add-in output is in `Routing\bin\Release\net8.0-windows`. Inventor supplies its own interop assembly.
 
-Run `Tests.exe --offline` to check route naming without launching Inventor. The catalog tests use English stock Inventor 2026 libraries including DIN, ANSI, ISO, GOST and AFNOR. They generate or reuse standard members in Inventor’s configured Content Center cache. The remaining tests use the separate reference model at `Inventor Samples\Hydraulic Rod Gland.ipt`. UI tests require the installed Routing 1.3 add-in. Run tests from the repository root in an isolated Inventor session.
+Run `Routing/Tests/bin/Release/net48/Tests.exe --offline` and `dotnet run --project Routing/Tests/Panel/Panel.csproj -c Release` for geometry, input, cache, reroute and hidden panel tests without launching Inventor. The catalog tests use English stock Inventor 2026 libraries including DIN, ANSI, ISO, GOST and AFNOR. They generate or reuse standard members in Inventor’s configured Content Center cache. The remaining tests use the separate reference model at `Inventor Samples\Hydraulic Rod Gland.ipt`. UI tests require the installed Routing 1.4 add-in. Run tests from the repository root in an isolated Inventor session.
 
 ```powershell
 .\Routing\Tests\bin\Release\net48\Tests.exe --catalog

@@ -23,7 +23,9 @@ internal sealed class CatalogBrowser : RoutingWindow
     private CatalogRow[] members=Array.Empty<CatalogRow>();
     internal CatalogMember? Selected { get; private set; }
 
-    internal CatalogBrowser(ContentCatalog catalog,Connection source)
+    internal CatalogFamily? Preferred {get;private set;}
+
+    internal CatalogBrowser(ContentCatalog catalog,Connection source,bool forFinish=false)
     {
         this.catalog=catalog;
         this.source=source;
@@ -84,6 +86,17 @@ internal sealed class CatalogBrowser : RoutingWindow
         rows.HorizontalScrollbar=true;
         status=Caption("",18,475,684,52);
         status.Font=new Font(Font.FontFamily,9);
+        if(forFinish)
+        {
+            var use=Input<Button>("Use family",204,530,185,38);
+            use.Text="Use family";
+            use.Click+=(_,_)=>Run(()=>{
+                if(families.SelectedItem is not CatalogFamily family || family.Family.IsCustom)
+                    throw new InvalidOperationException("Select a standard family. For custom families, select a row and choose Check ports.");
+                Preferred=family;
+                DialogResult=DialogResult.OK;
+            });
+        }
         var cancel=Input<Button>("Cancel",411,530,115,38);
         cancel.Text="Cancel";
         cancel.DialogResult=DialogResult.Cancel;

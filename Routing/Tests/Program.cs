@@ -19,6 +19,7 @@ internal static class Program
     {
         if(args.Contains("--offline"))
         {
+            FinishTests.Run();
             var chain=Enumerable.Range(1,9).Select(i=>(i.ToString(),(i+1).ToString())).Reverse();
             Check(RouteInfo.Tail("6",chain).SequenceEqual(new[]{"7","8","9","10"}),"Incorrect tail.");
             foreach(var invalid in new[]{chain.Concat(new[]{("5","11")}),chain.Concat(new[]{("10","1")}),chain.Where(p=>p.Item1!="4")})

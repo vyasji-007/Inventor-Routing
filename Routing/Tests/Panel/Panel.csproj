@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Routing.csproj"/>
+    <Reference Include="Autodesk.Inventor.Interop" HintPath="$(ProgramW6432)\Autodesk\Inventor 2026\Bin\Autodesk.Inventor.Interop.dll" EmbedInteropTypes="false" Private="true"/>
+  </ItemGroup>
+</Project>

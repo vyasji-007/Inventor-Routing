@@ -7,7 +7,10 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Panel\**\*.cs"/>
     <Compile Include="..\Connection.cs"/>
+    <Compile Include="..\Fit.cs"/>
+    <Compile Include="..\Replacement.cs"/>
     <Compile Include="..\CadPath.cs"/>
     <Compile Include="..\CatalogMember.cs"/>
     <Compile Include="..\ContentCatalog.cs"/>

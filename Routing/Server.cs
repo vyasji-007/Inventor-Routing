@@ -24,6 +24,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private ContentCatalog? catalog;
     private RouteRun? run;
     private bool stopping;
+    private FinishSources sources=new();
     private bool creating;
     IntPtr Forms.IWin32Window.Handle => new(app.MainFrameHWND);
 
@@ -86,7 +87,10 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             port=start;
             BeginInteraction(existing!=null);
             if (interaction==null) return;
+            sources=new FinishSources();
             panel = new PreviewPanel(new Expressions(doc));
+            panel.FinishRequested+=CompleteRoute;
+            panel.SourcesRequested+=EditSources;
             panel.FlipRequested += Flip;
             panel.PreviewChanged += Resume;
             panel.CreateRequested += Create;
@@ -178,6 +182,42 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         Resume();
     }
 
+    private void EditSources() => WithAssembly(port,(doc,current,palette)=>
+    {
+        sources.Edit(palette,app,current,catalog??=new ContentCatalog(app));
+        return null;
+    });
+
+    private void CompleteRoute()
+    {
+        if(stopping || creating || panel==null || run==null)return;
+        creating=true;
+        string notice="";
+        bool failed=false;
+        try
+        {
+            EndInteraction(true);
+            run.Update(true);
+            if(run.Unavailable>0)notice=$"Kept {run.Unavailable} fittings with unavailable references. ";
+            if(run.Pending.Count>0)
+            {
+                using var dialog=new FinishDialog(run,catalog??=new ContentCatalog(app),sources);
+                dialog.ShowDialog(panel);
+                notice+=dialog.Notice;
+                run.Update(true);
+                app.StatusBarText=$"Routing — {dialog.Changed} library replacements. "+notice;
+            }
+        }
+        catch(Exception ex){failed=true;notice="Check the route before closing. "+ex.Message;}
+        finally
+        {
+            creating=false;
+            Finish(false);
+        }
+        if(failed)Forms.MessageBox.Show(this,notice,"Routing",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Warning);
+        else if(notice.Length>0)Disconnect(()=>FinishDialog.Warn(this,notice));
+    }
+
     private void Browse() => WithAssembly(port,(doc,current,palette)=>
     {
         catalog ??= new ContentCatalog(app);
@@ -210,7 +250,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         return null;
     });
 
-    private void Place(CatalogPlacement plan) => Append(plan.Source,r=>r.Add(plan));
+    private void Place(CatalogPlacement plan) => Append(plan.Source,r=>r.Add(plan,panel?.FittingType??""));
     private void Create(Segment segment) => Append(segment.Inlet,r=>r.Add(segment));
 
     private void Append(Connection source,Func<RouteRun,Connection> place) => WithAssembly(source,(doc,_,palette)=>
@@ -318,6 +358,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         {
             if (panel != null)
             {
+                panel.FinishRequested-=CompleteRoute;
+                panel.SourcesRequested-=EditSources;
                 panel.FormClosed -= Closed;
                 panel.FlipRequested -= Flip;
                 panel.PreviewChanged -= Resume;
@@ -328,6 +370,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 Disconnect(panel.Dispose);
             }
             panel = null;
+            sources=new FinishSources();
             try { run?.Dispose(); }
             catch(Exception ex) { Forms.MessageBox.Show(this,ex.Message,"Save route assembly"); }
             run=null;
