@@ -16,6 +16,12 @@ internal sealed class FinishDialog : Form
     private readonly Timer timer = new() { Interval = 15 };
     private readonly IEnumerator<string> work;
     private readonly List<string> warnings = new();
+    internal readonly List<(string Name, string Reason)> Failures = new();
+    private void Report(string name, string reason)
+    {
+        Failures.Add((name, reason));
+        warnings.Add(name + " — " + reason);
+    }
     private bool busy, cancelled, done;
     internal int Changed { get; private set; }
     internal string Notice => cancelled ? "Cancelled. Completed placements and replacements are kept." :
@@ -96,10 +102,10 @@ internal sealed class FinishDialog : Form
             yield return "Checking " + request.Name;
             Replacement target;
             try { target = run.Resolve(request); }
-            catch (Exception ex) { warnings.Add(request.Name + " — " + ex.Message); continue; }
+            catch (Exception ex) { Report(request.Name, ex.Message); continue; }
             var key = (target.Standard, target.Kind + "/" + string.Join("/", target.Ports.Select(p => Math.Round(p.OD, 6)).OrderBy(d => d)));
             if (!cache.TryGetValue(key, out var list) ||
-                (target.Standard.Family.Length > 0 && list.Count == 1 && Fit.Find(list[0].Ports, target.Ports) == null))
+                (target.Standard.Family.Length > 0 && list.Count == 1 && Fit.Find(list[0].Ports, target.Ports, true) == null))
             {
                 list = new List<CatalogMember>();
                 using var search = sources.Search(catalog, target, list.Add).GetEnumerator();
@@ -107,7 +113,13 @@ internal sealed class FinishDialog : Form
                 while (!cancelled)
                 {
                     try { if (!search.MoveNext()) break; }
-                    catch (Exception ex) { warnings.Add(target.Name + " — " + ex.Message); failed = true; break; }
+                    catch (Exception ex)
+                    {
+                        string ends = string.Join(" / ", target.Ports.Select(p => $"OD {p.OD * 10:0.###}, ID {p.ID * 10:0.###} mm"));
+                        Report(target.Name, $"Search incomplete for {ends}. {ex.Message}");
+                        failed = true;
+                        break;
+                    }
                     yield return search.Current;
                 }
                 if (failed) continue;
@@ -116,16 +128,30 @@ internal sealed class FinishDialog : Form
             if (cancelled) yield break;
             try
             {
-                var matches = list.Select(m => (Part: m, Map: Fit.Find(m.Ports, target.Ports))).Where(p => p.Map != null).ToArray();
+                var matches = list.Select(m => (Part: m, Map: Fit.Find(m.Ports, target.Ports, true))).Where(p => p.Map != null).ToArray();
                 if (!FinishPolicy.Allow(true, cancelled, matches.Length, true))
                 {
-                    warnings.Add(target.Name + (matches.Length == 0 ? " — no matching OD or port geometry." : " — multiple matches. Use Finish parts."));
+                    Report(target.Name, matches.Length == 0
+                        ? DescribeMismatch(target, list)
+                        : "Multiple compatible members. Choose a member in Finish parts.");
                     continue;
                 }
                 run.Substitute(target, matches[0].Part, matches[0].Map!);
                 Changed++;
             }
-            catch (Exception ex) { warnings.Add(target.Name + " — " + ex.Message); }
+            catch (Exception ex) { Report(target.Name, ex.Message); }
         }
+    }
+
+    private static string DescribeMismatch(Replacement target, List<CatalogMember> members)
+    {
+        string ends = string.Join(" / ", target.Ports.Select(p => $"OD {p.OD * 10:0.###}, ID {p.ID * 10:0.###} mm"));
+        if (members.Count == 0) return $"No library member found for {ends}. Check the active standard and family.";
+        bool od = members.Any(m => target.Ports.All(p => m.Ports.Any(q => q.FitsOD(p.OD))));
+        bool bore = members.Any(m => target.Ports.All(p => m.Ports.Any(q =>
+            q.FitsOD(p.OD) && Math.Abs(q.ID - p.ID) <= 1e-5)));
+        return !od ? $"Outside diameter mismatch. Required {ends}."
+            : !bore ? $"Bore differs. Required {ends}. Port positions or directions may also differ."
+            : $"Diameters match, but port positions, directions or fitting geometry differ. Required {ends}.";
     }
 }

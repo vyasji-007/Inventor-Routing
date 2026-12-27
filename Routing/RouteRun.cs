@@ -234,6 +234,30 @@ internal sealed class RouteRun : IDisposable
         target.Apply(app,parent,route,instance!,member,fit,CheckFrame);
     }
 
+    internal object[] MatingEdges(string name)
+    {
+        if (route == null || instance == null) return Array.Empty<object>();
+        var item = route.ComponentDefinition.Occurrences.ItemByName[name];
+        var edges = new List<object>();
+        foreach (var face in RouteBuilder.Bodies(item).SelectMany(b => b.Faces.Cast<Face>()))
+        {
+            if (!Connection.TryAnnulus(face, true, out var center, out var od, out var id)) continue;
+            var rim = RouteBuilder.RimAt(item, center, od, Connection.Normal(face).Unit());
+            instance.CreateGeometryProxy(rim, out object proxy);
+            edges.Add(proxy);
+        }
+        foreach (var joint in item.Constraints.Cast<AssemblyConstraint>().OfType<InsertConstraint>())
+        {
+            foreach (var entity in new[] { joint.EntityOne, joint.EntityTwo })
+            {
+                if (entity is not EdgeProxy edge || edge.ContainingOccurrence == item) continue;
+                instance.CreateGeometryProxy(edge, out object proxy);
+                edges.Add(proxy);
+            }
+        }
+        return edges.ToArray();
+    }
+
     internal Connection Add(Segment segment)
     {
         string path=RouteBuilder.NextPath(Path.GetDirectoryName(file)!,segment.Prefix);

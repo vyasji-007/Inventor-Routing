@@ -94,7 +94,7 @@ internal static class Program
             app.SilentOperation=true;
             bool checkStartup=args.Contains("--startup");
             bool reducers=args.Contains("--reducers");
-            bool ui=args.Contains("--library") || args.Contains("--ui") || checkStartup || reducers || args.Contains("--catalog-ui") || args.Contains("--finish-ui");
+            bool ui=args.Contains("--library") || args.Contains("--ui") || checkStartup || reducers || args.Contains("--catalog-ui") || args.Contains("--finish-ui") || args.Contains("--finish-negative");
             if(checkStartup) app.SilentOperation=false;
             if (ui) app.Visible=true;
             var doc=(AssemblyDocument)app.Documents.Add(DocumentTypeEnum.kAssemblyDocumentObject,
@@ -112,6 +112,7 @@ internal static class Program
                 doc.Close(true);
                 return 0;
             }
+            if(args.Contains("--finish-negative")) { CatalogTests.Panel(app,doc,true,true); return 0; }
             if(args.Contains("--finish-ui")) { CatalogTests.Panel(app,doc,true); return 0; }
             if(args.Contains("--catalog-ui")) { CatalogTests.Panel(app,doc); return 0; }
             if(args.Contains("--custom")) { CatalogTests.Custom(app,doc); return 0; }

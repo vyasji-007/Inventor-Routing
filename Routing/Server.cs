@@ -248,6 +248,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         creating=true;
         string notice="";
         bool failed=false;
+        AssemblyDocument? reviewDocument=null;
+        var review=new System.Collections.Generic.List<(string Name,string Reason,object[] Edges)>();
         try
         {
             EndInteraction(true);
@@ -259,6 +261,14 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 dialog.ShowDialog(panel);
                 notice+=dialog.Notice;
                 run.Update(true);
+                reviewDocument=(AssemblyDocument)app.ActiveDocument;
+                foreach(var failure in dialog.Failures)
+                {
+                    object[] edges=Array.Empty<object>();
+                    try { edges=run.MatingEdges(failure.Name); }
+                    catch(Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+                    review.Add((failure.Name,failure.Reason,edges));
+                }
                 app.StatusBarText=$"Routing — {dialog.Changed} library replacements. "+notice;
             }
         }
@@ -274,6 +284,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             });
         }
         if(failed)Forms.MessageBox.Show(this,notice,"Routing",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Warning);
+        else if(reviewDocument!=null && review.Count>0)
+            Disconnect(()=>new FinishReview(reviewDocument,review).Show(this));
         else if(notice.Length>0)Disconnect(()=>FinishDialog.Warn(this,notice));
     }
 

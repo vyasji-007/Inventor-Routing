@@ -42,7 +42,7 @@ internal sealed class Fit
 
     // Align the axes first, then determine roll from the farthest off-axis port.
     // A collinear reducer has no distinguished roll.
-    internal static Fit? Find(IReadOnlyList<CatalogPort> candidate, IReadOnlyList<CatalogPort> required)
+    internal static Fit? Find(IReadOnlyList<CatalogPort> candidate, IReadOnlyList<CatalogPort> required, bool matchBore = false)
     {
         if (required.Count < 2 || candidate.Count != required.Count || candidate.Concat(required).Any(p =>
             !(p.OD > 0 && p.OD < double.PositiveInfinity && Math.Abs(p.Normal.Length - 1) < Tol))) return null;
@@ -72,7 +72,9 @@ internal sealed class Fit
                 var fit = new Fit(from, to, side.Length < Tol ? Segment.Transverse(from.Normal, 0) : side,
                     desired.Length < Tol ? Segment.Transverse(to.Normal, 0) : desired);
                 var transformed = candidate.Select(p => new CatalogPort(fit.At(p.Center), fit.Rotate(p.Normal), p.OD, p.ID, 0, p.Number)).ToArray();
-                if (Coincident(transformed, required)) return fit;
+                if (Coincident(transformed, required) && (!matchBore ||
+                    transformed.All(p => required.Any(q => Same(p, q) && Math.Abs(p.ID - q.ID) <= Tol))))
+                    return fit;
             }
         }
         return null;

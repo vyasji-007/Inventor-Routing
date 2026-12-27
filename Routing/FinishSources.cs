@@ -176,10 +176,22 @@ internal sealed class FinishSources
                 if (possible.Count > 12) throw new InvalidOperationException("Multiple specifications. Use Finish parts");
             }
         }
+        int inspected = 0;
+        string? lastError = null;
         foreach (var row in possible)
         {
             yield return "Inspecting " + row;
-            accept(catalog.Inspect(row));
+            CatalogMember member;
+            try { member = catalog.Inspect(row); }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+                continue;
+            }
+            inspected++;
+            accept(member);
         }
+        if (possible.Count > 0 && inspected == 0)
+            throw new InvalidOperationException("No candidate has verifiable ports. " + lastError);
     }
 }

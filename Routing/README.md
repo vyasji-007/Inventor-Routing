@@ -1,4 +1,4 @@
-# Routing 1.5 for Autodesk Inventor
+# Routing 1.5.1 for Autodesk Inventor
 
 ## Routing library
 
@@ -122,3 +122,7 @@ Use trusted project folders and Content Center libraries. Select regular IPT or 
 ## Tests
 
 Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --offline for route naming checks without starting Inventor. Use --library for a full active-project refresh. Use --finish-ui for automatic DIN replacement between two Straights and command release. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. Use --custom to verify family inputs, geometry-only connections, placement and reopening. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.
+
+### Finish matching review
+
+If replacement cannot be completed, the review identifies the affected mating edges and explains why the fabricated fitting was retained. Straight components remain unchanged.

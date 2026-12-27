@@ -184,7 +184,7 @@ internal static class CatalogTests
         Thread.Sleep(600);
     }
 
-    internal static void Panel(Application app,AssemblyDocument doc,bool finishOnly=false)
+    internal static void Panel(Application app,AssemblyDocument doc,bool finishOnly=false,bool negative=false)
     {
         var catalog=new ContentCatalog(app);
         var folder=System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
@@ -233,6 +233,12 @@ internal static class CatalogTests
         var panel=Find(frame,"Routing — Start point");
         if(finishOnly)
         {
+            var reducerFamily=Fixture(app,"Tube & Pipe:Fittings:Reducers","DIN 2616 Concentric Reducer (K)");
+            var reducer=catalog.Inspect(reducerFamily.Members().First());
+            var elbowPort=seed.Ports.OrderBy(p=>p.OD).First();
+            var reducerIn=reducer.Ports.First(p=>Connection.MatchingOD(p.OD,elbowPort.OD));
+            var reducerOut=reducer.Ports.Single(p=>p!=reducerIn);
+            double reducerLength=(reducerOut.Center-reducerIn.Center).Length*10;
             Click(panel,"Confirm direction");
             void Straight(string length)
             {
@@ -245,24 +251,48 @@ internal static class CatalogTests
             Click(panel,"Elbow");
             Push(Picker(frame,"Elbow"),"Fabricated");
             double radius=10*(seed.Ports[0].Center-seed.Ports[1].Center).Length/Math.Sqrt(2);
+            if(negative) radius+=7;
             Type(panel,"Centerline radius (mm)",radius.ToString("0.#######",System.Globalization.CultureInfo.InvariantCulture));
             Click(panel,"Create elbow");
             Find(panel,"Finish");
             Straight("210");
+            Click(panel,"Reducer");
+            Push(Picker(frame,"Reducer"),"Fabricated");
+            Click(panel,"Concentric");
+            Type(panel,"Axial length (mm)",reducerLength.ToString("0.#######",System.Globalization.CultureInfo.InvariantCulture));
+            Type(panel,"Outlet OD (mm)",(reducerOut.OD*10).ToString("0.#######",System.Globalization.CultureInfo.InvariantCulture));
+            Type(panel,"Outlet ID (mm)",(reducerOut.ID*10).ToString("0.#######",System.Globalization.CultureInfo.InvariantCulture));
+            Click(panel,"Create reducer");
+            Find(panel,"Finish");
+            Straight("150");
             Click(panel,"Finish");
             Program.WaitForFinish(panel,app);
+            var reviewHandle=FindWindow(null,"Routing — Review fittings");
+            if(reviewHandle!=IntPtr.Zero)
+            {
+                Check(negative,"Unexpected replacement failure");
+                var review=AutomationElement.FromHandle(reviewHandle);
+                foreach(AutomationElement child in review.FindAll(TreeScope.Descendants,Condition.TrueCondition))
+                    Console.WriteLine("Review "+child.Current.Name);
+                Push(review,"Close");
+            }
+            else Check(!negative,"Expected a review for the unmatched elbow.");
             doc.Save();
             doc.Close(true);
             var saved=(AssemblyDocument)app.Documents.Open(parentFile,true);
             var route=(AssemblyComponentDefinition)saved.ComponentDefinition.Occurrences[2].Definition;
-            Check(saved.Update2(false) && route.Constraints.Count==3 &&
+            Check(saved.Update2(false) &&
                 route.Constraints.Cast<AssemblyConstraint>().All(c=>c.HealthStatus==HealthStatusEnum.kUpToDateHealth),"Unhealthy route");
             var parts=route.Occurrences.Cast<ComponentOccurrence>().ToArray();
-            Check(parts.Length==3 && parts.Count(o=>RouteInfo.Read(o,"Kind")=="Straight")==2 &&
-                parts.Count(o=>RouteInfo.Read(o,"Family")==seed.FamilyId && RouteInfo.Read(o,"Row")==seed.RowId)==1,
-                "Expected the original DIN member between both Straights");
+            foreach(var part in parts)
+                Console.WriteLine(part.Name+" | "+RouteInfo.Read(part,"Kind")+" | "+((Document)part.Definition.Document).FullFileName);
+            Check(parts.Length==5 && parts.Count(o=>RouteInfo.Read(o,"Kind")=="Straight")==3 &&
+                parts.Count(o=>RouteInfo.Read(o,"Kind")=="Content" && ((PartComponentDefinition)o.Definition).IsContentMember)==(negative?1:2),
+                "Expected two Content Center fittings and three Straights");
             saved.Close(true);
-            Console.WriteLine("PASS automatic DIN selection, Straight roll, Finish command release and reopen.");
+            Console.WriteLine(negative
+                ? "PASS Unmatched elbow retained with review. Reducer is a Content Center member after reopen."
+                : "PASS Straight, Elbow, Straight, Reducer, Straight. Both fittings are Content Center members after reopen.");
             return;
         }
         void Enlarge(AutomationElement window)
