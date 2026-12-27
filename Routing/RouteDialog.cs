@@ -128,7 +128,7 @@ internal sealed class RouteDialog : Form
             outlet.Items.Clear();
             if(inlet.SelectedItem is not CatalogPort from) return;
             outlet.Items.AddRange(member.Ports.Where(to=>Pair(from,to)).ToArray());
-            if(outlet.Items.Count==1) outlet.SelectedIndex=0;
+            if(outlet.Items.Count>0) outlet.SelectedIndex=0;
             apply.Enabled=outlet.SelectedIndex>=0;
         };
         outlet.SelectedIndexChanged+=(_,_)=>{ apply.Enabled=outlet.SelectedIndex>=0; Warn(); };

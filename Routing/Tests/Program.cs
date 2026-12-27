@@ -55,23 +55,7 @@ internal static class Program
             {
                 var key=CatalogIndex.Key("Project","Folder","Vault A");
                 Check(key!=CatalogIndex.Key("Project","Folder","Vault B"),"Project cache collision");
-                var cache=Path.Combine(root,key+".json");
-                try
-                {
-                    Check(CatalogIndex.Read(cache)==null,"Unexpected cache hit");
-                    var sample=new CatalogCategory {Category="Company:Ü",PathIds=new[]{"Root","Child"},Libraries=new[]{"DIN","ASME"},Count=123};
-                    CatalogIndex.Save(cache,new[]{sample});
-                    var entry=CatalogIndex.Read(cache)!.Single();
-                    Check(entry.Category==sample.Category && entry.PathIds.SequenceEqual(sample.PathIds) &&
-                        entry.Libraries.SequenceEqual(sample.Libraries) && entry.Count==123,"Invalid cached category");
-                    CatalogIndex.Save(cache,new[]{sample});
-                    System.IO.File.SetLastWriteTimeUtc(cache,DateTime.UtcNow.AddDays(-2));
-                    Check(CatalogIndex.Read(cache)==null,"Expired cache reused");
-                    System.IO.File.WriteAllText(cache,"{corrupt");
-                    Check(CatalogIndex.Read(cache)==null,"Malformed cache reused");
-                    Console.WriteLine("PASS project separation, index reuse, replacement, expiration and corruption recovery.");
-                }
-                finally { System.IO.File.Delete(cache); }
+                Console.WriteLine("PASS Content Center project separation.");
                 Check(RouteRun.FileName(root,"  ")==first,"Default name");
                 System.IO.Directory.CreateDirectory(first);
                 Check(RouteRun.FileName(root,"")==Path.Combine(root,"Route-002.iam"),"Default name collision");
@@ -110,11 +94,24 @@ internal static class Program
             app.SilentOperation=true;
             bool checkStartup=args.Contains("--startup");
             bool reducers=args.Contains("--reducers");
-            bool ui=args.Contains("--ui") || checkStartup || reducers || args.Contains("--catalog-ui") || args.Contains("--finish-ui");
+            bool ui=args.Contains("--library") || args.Contains("--ui") || checkStartup || reducers || args.Contains("--catalog-ui") || args.Contains("--finish-ui");
             if(checkStartup) app.SilentOperation=false;
             if (ui) app.Visible=true;
             var doc=(AssemblyDocument)app.Documents.Add(DocumentTypeEnum.kAssemblyDocumentObject,
                 app.FileManager.GetTemplateFile(DocumentTypeEnum.kAssemblyDocumentObject),ui);
+            if(args.Contains("--library"))
+            {
+                var watch=System.Diagnostics.Stopwatch.StartNew();
+                string root=Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),"InventorRouting","Library-v1");
+                var start=DateTime.UtcNow;
+                app.CommandManager.ControlDefinitions["Routing.UpdateCenter"].Execute();
+                Thread.Sleep(1000);
+                Console.WriteLine(app.StatusBarText+" "+watch.Elapsed);
+                Check(System.IO.Directory.Exists(root) && System.IO.Directory.EnumerateFiles(root,"Families.json",System.IO.SearchOption.AllDirectories)
+                    .Any(p=>System.IO.File.GetLastWriteTimeUtc(p)>=start && new System.IO.FileInfo(p).Length>100),"No successful update");
+                doc.Close(true);
+                return 0;
+            }
             if(args.Contains("--finish-ui")) { CatalogTests.Panel(app,doc,true); return 0; }
             if(args.Contains("--catalog-ui")) { CatalogTests.Panel(app,doc); return 0; }
             if(args.Contains("--custom")) { CatalogTests.Custom(app,doc); return 0; }
@@ -271,7 +268,7 @@ internal static class Program
                 camera.Fit();camera.ApplyWithoutTransition();
                 var command=app.CommandManager.ControlDefinitions["Routing.Start"];
                 var panel=app.UserInterfaceManager.Ribbons["Assembly"].RibbonTabs["id_TabAssemble"].RibbonPanels["Routing.Assembly"];
-                Check(panel.CommandControls.Count==5 && command.Enabled,"Ribbon commands unavailable.");
+                Check(panel.CommandControls.Count==7 && command.Enabled,"Ribbon commands unavailable.");
                 doc.Dirty=false;
                 doc.SelectSet.Select(top.First(t=>Near(t.port.SelectedDiameter,6.2)).edge);
                 Console.WriteLine($"Preselected {doc.SelectSet.Count}. Starting.");
@@ -290,6 +287,7 @@ internal static class Program
                     if(button==null)throw new Exception("Missing "+caption+" in "+Text());
                     ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
                     Thread.Sleep(500);
+                    if(caption=="Elbow" || caption=="Reducer") CatalogTests.Push(CatalogTests.Picker(frame,caption),"Fabricated");
                     if(caption=="Finish") WaitForFinish(dialog,app);
                 }
                 string routeName=reducers ? "Reducer route" : "Route-001";

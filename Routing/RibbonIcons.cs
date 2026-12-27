@@ -8,6 +8,13 @@ internal sealed class RibbonIcons : AxHost
 {
     private RibbonIcons():base("") { }
 
+    internal static Image? Thumbnail(object? native)
+    {
+        if(native==null) return null;
+        using var image=GetPictureFromIPictureDisp(native);
+        return image==null ? null : new Bitmap(image);
+    }
+
     internal static object Make(string id,int size)
     {
         using var bitmap=new Bitmap(size,size);
@@ -19,6 +26,24 @@ internal sealed class RibbonIcons : AxHost
             using var pipe=new Pen(Color.FromArgb(27,92,148),8) {LineJoin=LineJoin.Round};
             using var light=new Pen(Color.LightSkyBlue,4) {LineJoin=LineJoin.Round};
             using var tool=new Pen(Color.DarkOrange,4);
+            if(id is "UpdateCenter" or "CustomLibrary")
+            {
+                g.FillRectangle(Brushes.SteelBlue,3,6,26,23);
+                g.FillRectangle(Brushes.SkyBlue,3,3,12,5);
+                using var symbol=new Pen(Color.White,2.4f);
+                if(id=="UpdateCenter")
+                {
+                    g.DrawArc(symbol,9,10,14,14,-20,285);
+                    g.FillPolygon(Brushes.Orange,new[]{new Point(19,6),new Point(19,15),new Point(11,11)});
+                }
+                else
+                {
+                    g.DrawLine(symbol,16,11,16,24);
+                    g.DrawLine(symbol,9,17,23,17);
+                }
+            }
+            else
+            {
             var line=new[]{new Point(2,21),new Point(15,21),new Point(15,9),new Point(26,9)};
             if(id=="Size" || id=="Inline" || id=="Edit") line=new[]{new Point(2,19),new Point(30,19)};
             g.DrawLines(pipe,line);
@@ -43,6 +68,7 @@ internal sealed class RibbonIcons : AxHost
                     if(id=="Reroute") g.DrawLine(tool,15,21,29,28);
                     g.FillPolygon(Brushes.ForestGreen,new[]{new Point(21,1),new Point(31,9),new Point(21,17)});
                     break;
+            }
             }
         }
         bitmap.MakeTransparent(Color.Magenta);

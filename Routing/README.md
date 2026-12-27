@@ -1,10 +1,26 @@
-# Routing 1.4 for Autodesk Inventor
+# Routing 1.5 for Autodesk Inventor
+
+## Routing library
+
+Choose **Assemble → Routing → Update Content Center** after installation or when the project library changes. The first fitting request also starts indexing if no index exists. Straight placement needs no library. A cancelled or failed update leaves the last complete index in place.
+
+The scanner skips Fasteners, Structural Shapes, Features, IDF, Other Parts, Shaft Parts and Sheet Metal including all descendants. This also applies to manual updates.
+
+The index stores active-project family identifiers, names and library names, plus standards for fitting categories. It lives under `%LOCALAPPDATA%\InventorRouting\Library-v1` per user, project configuration, language and Inventor version. Size lists are cached when a family is opened and invalidated when the index is refreshed. Inventor provides each thumbnail and resolves the selected member. Availability, permissions and project configuration still apply to Vault and local libraries. Refreshing the index does not edit saved assemblies or overwrite member files. Use Inventor's normal standard component refresh process for existing designs.
+
+Choose **Straight**, **Reducer**, **Elbow**, **Tee** or **Flange**. For library fittings, choose **Standard**, **Family** and **Size**, then **Select**. Family names include their library. Confirm **Inlet**, **Continue from** and **Roll** before placing. Check the branch direction on tees. **Fabricated** opens the previous reducer or elbow editor.
+
+**Undo** removes the most recent placement from this open run. Repeat to return to the initial connection. Undoing the first placement detaches the new IAM and resets the name. Existing IPT and IAM files remain on disk. Undo cannot cross Finish or the first replacement that trims a previous route.
+
+### Hygienic fittings
+
+**Hygienic standards** filters published family labels for EN 10357, DIN 11850, DIN 11852, DIN 11864, DIN 11866, DIN 32676, ISO 2037, ASME BPE and sanitary descriptions. It does not certify a part. Verify the series, material, surface finish, seal and end preparation against the project specification. See [Alfa Laval's fitting guide](https://assets.alfalaval.com/documents/p1d5118c5/alfa-laval-hygienic-fittings-din-en-10357-a-product-leaflets-en-gb.pdf), [GEA's connection series](https://www.gea.com/assets/250726/) and the [SPX FLOW valve manual](https://www.spxflow.com/assets/original/apv-valves-ap1-gb.pdf).
 
 ## Finish parts
 
-Choose **Finish** to check new fabricated elbows and reducers. Straights, existing library components and the retained section of a reroute are excluded. A custom component defaults to **Keep custom part**. For a custom fitting, choose its type on the port page to include it. This supports tees, flanges, bends, wyes and crosses supplied as components. Keep valves and instruments unclassified.
+Choose **Finish** to check new fabricated elbows and reducers. Straights, existing library components and the retained section of a reroute are excluded. Custom components are handled manually after Finish.
 
-Use **Finish parts…** at the first component or a free end to narrow the search for this run.
+Use **Finish parts…** at a free end to narrow the search for this run.
 
 - Choose a fitting type, then **Content Center**. Select **Use family** to search a standard family, or select a specific size using **Show sizes** and **Check ports**. Custom families require an explicit row and values.
 - **Company IPTs…** accepts one or more trusted local parts, including files retrieved through Vault. Specific parts replace a family choice for that type and vice versa. Choose **Apply** to retain the list for this run.
@@ -32,15 +48,15 @@ Drag an edge or corner of the Routing panel or Content Center browser to resize 
 
 1. In a top-level assembly, choose **Assemble → Routing → Route Start**. Select either full circular rim of a flat annular face. You can also preselect one rim.
 2. Enter a filename in **Route name** or leave the field blank for the next available name such as **Route-001.iam**. Check OD and ID in millimetres. The orange arrow starts at the common center. Use **Flip direction** if needed. A dot points toward you and a cross points away.
-3. Choose **Confirm direction** and select **Content Center**, **Custom component** or one of the **Custom/Fabricated** controls. Custom routes can start with **Straight** or **Reducer**. For **Straight**, enter a length in millimetres and choose **Create Straight**.
-4. At each free end choose a catalog fitting, an existing component or a custom **Straight**, **Elbow** or **Reducer**. The panel reads the placed component's actual outlet position, direction and diameters.
+3. Choose **Confirm direction**. Press Enter for **Straight**, enter the length in millimetres and choose **Create Straight**. Alternatively, choose a fitting.
+4. At each free end select the next component. The panel reads the actual outlet position, direction and diameters.
 5. **Back** discards the current preview. **Finish** tries library replacement. Cancel, Esc or closing the panel keeps placed parts without replacement. Save the assembly to retain the connections.
 
 The first placement creates a new route IAM beside the saved parent assembly. For an unsaved parent, choose a destination folder. The first child is grounded within the route. Its inlet attaches to the source in the parent. Further components belong to the same route until you finish. The first placement saves the route IAM. Subsequent edits stay in memory until Finish, Esc or closing the panel. Finish before leaving Inventor to avoid losing placements in a crash. Individual fabricated IPTs are still saved at creation. Save the parent assembly yourself to retain the route occurrence. Cancelling before any placement creates no route. A failed attachment can leave separate files on disk.
 
 ## Valves and instruments
 
-- During routing, choose **Custom component** to reference an existing IPT or IAM. Select the inlet, continuation port and roll. Check the orange preview before **Place component**. Geometry coordinates are in the component’s local frame. Internal shoulders and nested assembly interfaces can also appear. Verify that both ports are external. A component needs two distinct annular ends.
+- Choose **Custom Library → Choose folder** to remember a trusted folder of IPT and IAM files. Subfolders are included except hidden, system, linked and OldVersions folders. **Update Custom Library** refreshes this list. Indexing does not open the files.
 - On a completed route, select the **Straight** immediately upstream of the joint. Choose **Insert Inline** and select a component with coaxial, opposed ports. Choose its orientation and apply. Downstream parts move by its face-to-face length. The command requires a single outgoing zero-gap insert connection. It does not cut the middle of a Straight or shorten adjacent parts.
 - Reference files stay in their original locations. Keep those files and all assembly dependencies available in the active project.
 
@@ -50,13 +66,13 @@ Double-click a generated Straight or reducer to edit its length, or an elbow to 
 
 Double-click a routed Content Center occurrence or choose **Change Size**. Search for a row in the original family. For a custom family, provide the parameters and choose a new file. The change applies to the selected occurrence in the route. Adjacent diameters stay unchanged. Check each mating connection and the member specification before saving.
 
-These editors identify components by attributes written by Routing 1.4, Routing 1.3, Routing 1.2, Routing 1.1, Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
+These editors identify components by attributes written by Routing 1.5, Routing 1.4, Routing 1.3, Routing 1.2, Routing 1.1, Routing 1.0 and Step 6.3. Earlier flat assemblies are left as they are. To edit imported valves or instruments, use the original component document.
 
 ## Content Center
 
-1. **Route Start** does no catalog scan. Open **Content Center** to build or reuse the active project's library index. A cold scan runs in short batches while the browser is open. The count covers libraries with visible families. If content is missing, check project library configuration and any required server connection. Routing does not change these settings.
-2. Optionally narrow **Library**, then choose a full **Category** path. Routing loads that category’s family details in small batches. Filter by **Organization** and search the family name or standard. The browser retains three recent categories and lets Windows reclaim unused row lists. Choose **Refresh libraries** after changing Vault content or if the browser shows old entries. Routing stores category paths, identifiers, counts and library names under `%LOCALAPPDATA%\InventorRouting\Index-v1`. The index lasts up to 24 hours and is keyed to the configured project, library settings, Inventor version and language. Vault and desktop families are retrieved through the active Inventor project. No credentials or CAD files are copied into the index.
-3. Choose **Show sizes**. Search displayed key, mapped, designation, material and custom fields. Use a semicolon to combine terms, for example `21.3;Steel`. Suppressed rows are excluded. Select a row and choose **Check ports**.
+1. The four library buttons use the matching English category name. For company-specific or localized category names, use an explicit selection in **Finish parts** for fabricated fittings.
+2. Inventor supplies thumbnails when available. The library picker lists all sizes in the chosen family, including sizes with a different OD.
+3. The original full browser remains available under **Finish parts** for replacement overrides. It shares the same persistent index.
 4. Standard members use Inventor’s configured cache without refreshing existing files. For custom families, check the family inputs in the units shown, then choose a new IPT file. Inventor generates the part before port inspection. The IPT remains on disk if placement is cancelled or no port matches. A custom member is a separate part. It does not retain the standard member link.
 5. Confirm the **Inlet**, select **Continue from**, and set **Roll**. For a tee, choose the branch or through outlet. Orange rings show candidate ends and the arrow identifies the selected exit. Verify the specification, end treatment and mating faces before **Place fitting**.
 6. Save the assembly to retain the member reference. Make sure the same referenced files are available on any other machine opening the assembly. The release ZIP contains no library data or member IPTs.
@@ -65,11 +81,11 @@ These editors identify components by attributes written by Routing 1.4, Routing 
 
 OD comparisons use a tolerance of 0.0001 mm. ID and wall thickness can differ. A 42.4 mm OD valve with a 37.2 mm ID accepts the 42.4 mm end of a 42.4 × 21.3 mm reducer. Routing uses the measured outlet dimensions for the next part. Check bore transitions and end preparation separately. A member must have a single solid and at least two flat ends bounded by concentric full circles. Routing prefers ends with a matching work point and axis. When fewer than two are available it also lists candidates from the solid geometry, marked **geometry**. Check them carefully. Shoulders and recesses can have the same shape. Off-center bolt holes are excluded. Adjacent parts are joined by a zero-offset insert and the roll is held by an angle constraint.
 
-Use this workflow for face-to-face connections. Matching diameters alone cannot establish a compatible standard, pressure rating, thread, seal, flange bolt pattern or engagement depth. Socket insertion, threaded engagement, gasket allowance, interference checks and automatic fitting substitution in completed routes are outside this release. Split or spline-shaped rims may have no recognized port. For example, use **Custom/Fabricated → Reducer → Eccentric** if a DIN 2616 member has spline-shaped bores.
+Use this workflow for face-to-face connections. Matching diameters alone cannot establish a compatible standard, pressure rating, thread, seal, flange bolt pattern or engagement depth. Socket insertion, threaded engagement, gasket allowance, interference checks and automatic fitting substitution in completed routes are outside this release. Split or spline-shaped rims may have no recognized port. For example, use **Reducer → Fabricated → Eccentric** if a DIN 2616 member has spline-shaped bores.
 
 ### Example
 
-On a 21.3 mm OD and 18.1 mm ID end, try **Elbows → DIN 2605 90 Deg Elbow Type 5** with designation 21.3 - 1.6S, if available. After placement, select **Content Center → Tees → DIN 2615-1 Tee** and check the matching ends. Family names and row order depend on library version and language.
+On a 21.3 mm OD and 18.1 mm ID end, try **Elbows → DIN 2605 90 Deg Elbow Type 5** with designation 21.3 - 1.6S, if available. After placement, select **Tee → DIN 2615-1 Tee** and check the matching ends. Family names and row order depend on library version and language.
 
 ## Custom/Fabricated — Reducer options
 
@@ -97,7 +113,7 @@ Insert constraints join adjacent rims. An additional angle constraint holds each
 
 ## Installation
 
-With Inventor closed, copy the InventorRouting folder from the Routing 1.4 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. Automatic DIN elbow replacement and command release were tested in Inventor 2026. Inventor 2027 remains untested. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
+With Inventor closed, copy the InventorRouting folder from the Routing 1.5 archive to %APPDATA%\Autodesk\Inventor 2026\Addins. For Inventor 2027 use the corresponding 2027 folder. Keep only one active Routing manifest for each host. The three runtime files are InventorRouting.addin, InventorRouting.dll and InventorRouting.deps.json. This build is unsigned. Validate compatibility on a non-production assembly first. Automatic DIN elbow replacement and command release were tested in Inventor 2026. Inventor 2027 remains untested. Routing loads at startup and adds its command to the assembly ribbon. Open an assembly. If the command is missing, check Routing in the Add-In Manager and follow your organization’s policy for unsigned add-ins.
 
 ## File handling
 
@@ -105,4 +121,4 @@ Use trusted project folders and Content Center libraries. Select regular IPT or 
 
 ## Tests
 
-Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --offline for route naming checks without starting Inventor. Use --finish-ui for automatic DIN replacement between two Straights and command release. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. Use --custom to verify family inputs, geometry-only connections, placement and reopening. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.
+Build Routing.csproj in Release with the .NET 8 Windows targeting pack and Inventor 2026 interop. Build Tests/Tests.csproj with the .NET Framework 4.8 targeting pack. Use --offline for route naming checks without starting Inventor. Use --library for a full active-project refresh. Use --finish-ui for automatic DIN replacement between two Straights and command release. Use --catalog and --catalog-ui for the stock DIN, ANSI and ISO library and picker checks. Use --custom to verify family inputs, geometry-only connections, placement and reopening. The other tests require a separate Inventor Samples\Hydraulic Rod Gland.ipt reference model in the repository root. Run Routing\Tests\bin\Release\net48\Tests.exe from the root to check all seven presets and a custom 73.25° bend in connected runs. Use --reducers to test the installed reducer controls and edits, --ui for Straight and elbow checks, or --startup to check automatic loading.

@@ -18,15 +18,17 @@ internal sealed class PreviewPanel : RoutingWindow
     private readonly TextBox outletOD, outletID;
     private readonly Button reducer, concentric, eccentric;
     private bool isEccentric;
-    private readonly Button browse,component;
+    private readonly Button tee,flange,elbow,undo;
+    internal bool CanUndo { set=>undo.Enabled=value; }
+    internal event Action? UndoRequested;
     private readonly Label routeLabel;
     private readonly TextBox routeName;
+    internal void ResetName()=>routeName.Clear();
     internal string RouteName => routeName.Text.Trim();
-    internal event Action? ComponentRequested;
-    private readonly Label customLabel,memberName,inletLabel,exitLabel,memberNote;
+    private readonly Label memberName,inletLabel,exitLabel,memberNote;
     private readonly ComboBox inlets,exits;
     private CatalogMember? member;
-    internal event Action? BrowseRequested;
+    internal event Action<string>? BrowseRequested;
     internal event Action<CatalogPlacement>? PlaceRequested;
     internal CatalogPlacement? Placement { get; private set; }
     private readonly TextBox size,angle;
@@ -92,7 +94,13 @@ internal sealed class PreviewPanel : RoutingWindow
         roll = new TextBox {AccessibleName="Roll (degrees)",Location=new Point(115,232),Width=110,Text="0"};
         Controls.Add(size);
         Controls.Add(roll);
-        reducer = ActionButton("Reducer",(_,_)=>ShowStep(Step.Reducer));
+        Button Pick(string kind)=>ActionButton(kind,(_,_)=>BeginInvoke(new Action(()=>
+        {
+            if(!IsDisposed && step==Step.Next) BrowseRequested?.Invoke(kind);
+        })));
+        reducer=Pick("Reducer");elbow=Pick("Elbow");tee=Pick("Tee");flange=Pick("Flange");
+        undo=ActionButton("Undo",(_,_)=>UndoRequested?.Invoke());
+        undo.Enabled=false;
         concentric = ActionButton("Concentric",(_,_)=>SelectReducer(false));
         eccentric = ActionButton("Eccentric",(_,_)=>SelectReducer(true));
         concentric.SetBounds(16,68,160,32);
@@ -114,26 +122,13 @@ internal sealed class PreviewPanel : RoutingWindow
         primary.FlatStyle = FlatStyle.Flat;
         secondary = ActionButton("",(_,_)=>{
             if (step==Step.Start) FlipRequested?.Invoke();
-            else if (step==Step.Next) ShowStep(Continuing ? Step.Bend : Step.Start);
+            else if (step==Step.Next) ShowStep(Step.Start);
             else ShowStep(Step.Next);
         });
-        // Open the modal picker after the button invocation returns to the event loop.
-        browse = ActionButton("Content Center",(_,_)=>BeginInvoke(new Action(()=>
-        {
-            if(!IsDisposed && step==Step.Next) BrowseRequested?.Invoke();
-        })));
-        browse.SetBounds(16,104,160,35);
-        component=ActionButton("Custom component…",(_,_)=>BeginInvoke(new Action(()=>
-        {
-            if(!IsDisposed && step==Step.Next) ComponentRequested?.Invoke();
-        })));
-        component.SetBounds(184,104,160,35);
         routeLabel=Caption("Route name",16,114,110,25);
         routeName=new TextBox {AccessibleName="Route name",PlaceholderText="Auto (Route-001)",MaxLength=100};
         routeName.SetBounds(125,111,219,26);
         Controls.Add(routeName);
-        customLabel = Caption("Custom/Fabricated",16,148,328,24);
-        customLabel.ForeColor = Accent;
         memberName = Caption("",16,67,328,41);
         memberName.AutoEllipsis=true;
         memberName.Font = new Font(Font.FontFamily,9,FontStyle.Bold);
@@ -178,7 +173,7 @@ internal sealed class PreviewPanel : RoutingWindow
 
     protected override void Expand(Control control,Rectangle rect,int extra,ref int top,ref int height)
     {
-        if (control == primary || control == secondary || control == reducer || control == finish || control==cancel || control==sources || control==fittingType)
+        if (control == elbow || control == primary || control == secondary || control == reducer || control == finish || control==cancel || control==sources || control==fittingType)
             top += extra;
         else if (control==routeLabel || control==routeName)
             top += extra;
@@ -215,22 +210,27 @@ internal sealed class PreviewPanel : RoutingWindow
         if(!standard) member=null;
         bool choice = step==Step.Next, bend = step==Step.Bend, straight = step==Step.Straight;
         bool reducing = step==Step.Reducer;
-        int row = reducing || standard ? 312 : choice ? 173 : bend ? 273 : step==Step.Start ? 149 : 116;
+        int row = reducing || standard ? 312 : choice ? 106 : bend ? 273 : step==Step.Start ? 149 : 116;
         Position(primary,choice?16:155,row,choice?106:189,37);
-        Position(secondary,choice?127:16,row,choice?106:130,37);
-        Position(reducer,238,row,106,37);
+        Position(secondary,16,choice ? row+88 : row,choice?106:130,37);
+        Position(reducer,127,row,106,37);
+        Position(elbow,238,row,106,37);
+        Position(tee,16,row+44,106,37);
+        Position(flange,127,row+44,106,37);
+        Position(undo,238,row+44,106,37);
+        secondary.Visible=!choice || !Continuing;
         bool custom=standard && member?.FamilyId==null;
         fittingType.Visible=custom;
         if(custom) fittingType.SelectedIndex=0;
         Position(fittingType,16,row+45,328,30);
-        int footer=row+(custom?83:44);
+        int footer=row+(choice?88:custom?83:44);
         Position(sources,16,footer,132,37);
         Position(finish,153,footer,91,37);
         Position(cancel,249,footer,95,37);
-        sources.Visible=choice;
+        sources.Visible=choice && Continuing;
         Position(rotate,235,229,109,32);
         finish.Visible = choice && Continuing;
-        browse.Visible = component.Visible = customLabel.Visible = choice;
+        tee.Visible=flange.Visible=elbow.Visible=undo.Visible=choice;
         routeLabel.Visible=routeName.Visible=step==Step.Start;
         memberName.Visible = inletLabel.Visible = exitLabel.Visible = standard;
         memberNote.Visible = inlets.Visible = exits.Visible = standard;
@@ -251,7 +251,7 @@ internal sealed class PreviewPanel : RoutingWindow
             standard ? (member!.FamilyId==null ? "Custom component" : "Content Center") : reducing ? "Reducer" : bend ? "Elbow" : straight ? "Straight" : "Start point");
         primary.Text = standard ? (member!.FamilyId==null ? "Place component" : "Place fitting") : choice ? "Straight" : reducing ? "Create reducer" :
             bend ? "Create elbow" : straight ? "Create Straight" : "Confirm direction";
-        secondary.Text = choice && Continuing ? "Elbow" : step==Step.Start ? "Flip direction" : "Back";
+        secondary.Text = step==Step.Start ? "Flip direction" : "Back";
         primary.Enabled = port?.CanCreate == true;
         secondary.Enabled = port!=null;
         dimension.ForeColor = Ink;
@@ -299,6 +299,8 @@ internal sealed class PreviewPanel : RoutingWindow
         else if (bend) UpdateBend();
         else if (port!=null) PreviewChanged?.Invoke();
     }
+
+    internal void Fabricate(string kind)=>ShowStep(kind=="Reducer"?Step.Reducer:Step.Bend);
 
     internal void DisplayMember(CatalogMember selected)
     {
@@ -484,7 +486,7 @@ internal sealed class PreviewPanel : RoutingWindow
     {
         if (port==null) return;
         message.Text = !port.CanCreate ? "Select an end with two concentric circular edges." :
-            step==Step.Next && !Continuing ? "Choose a fitting or start with a custom part." :
+            step==Step.Next && !Continuing ? "Choose a Straight or a library fitting." :
             port.Flipped ? "Flipped. Check clearance before placing." :
             legend.Length>0 ? legend : Continuing ? "Choose the next component or finish." : "Check the arrow, then confirm.";
     }

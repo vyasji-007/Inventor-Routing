@@ -105,6 +105,78 @@ internal sealed class RouteRun : IDisposable
     }
 
     private (string Organization, string Family, string Row) standard = ("", "", "");
+    internal string Organization=>standard.Organization;
+    private sealed class Placement
+    {
+        internal readonly Connection Source,Outlet;
+        internal readonly (string Organization,string Family,string Row) Standard;
+        internal readonly int Count,Constraints,Pending,Skipped;
+        internal Placement(RouteRun run,Connection source,Connection outlet)
+        {
+            Source=source; Outlet=outlet; Standard=run.standard;
+            var def=run.route!.ComponentDefinition;
+            Count=def.Occurrences.Count;Constraints=def.Constraints.Count;
+            Pending=run.Pending.Count;Skipped=run.Unavailable;
+        }
+    }
+    private readonly Stack<Placement> history=new();
+    internal bool CanUndo=>history.Count>0;
+    internal bool Detached=>route==null;
+    internal Connection Undo(Connection current)
+    {
+        if(!CanUndo || route==null || instance==null)throw new InvalidOperationException("No placement to undo.");
+        CheckFrame();
+        var last=history.Peek();
+        var def=route.ComponentDefinition;
+        if(current!=last.Outlet || def.Occurrences.Count!=last.Count || def.Constraints.Count!=last.Constraints ||
+            route.ReferencingDocuments.Count!=1 || parent.ComponentDefinition.Occurrences.AllReferencedOccurrences[route].Count!=1 ||
+            instance.Constraints.Count!=2 || def.Joints.Count!=0 || !route.IsModifiable || !parent.IsModifiable)
+            throw new InvalidOperationException("Route changed or shared. Undo stopped.");
+        var placed=current.CheckedEdge().ContainingOccurrence;
+        last.Source.CheckedEdge();
+        bool first=last.Count==1 && Frame==null;
+        var tx=app.TransactionManager.StartTransaction(first?(_Document)parent:(_Document)route,"Undo routing placement");
+        try
+        {
+            if(first) instance.Delete2(true);
+            else
+            {
+                placed.Delete2(true);
+                if(!route.Update2(false) || def.Occurrences.Count!=last.Count-1 ||
+                    def.Constraints.Cast<AssemblyConstraint>().Any(c=>c.HealthStatus!=HealthStatusEnum.kUpToDateHealth))
+                    throw new InvalidOperationException("Could not restore the previous route end.");
+                CheckFrame();
+            }
+            if(!parent.Update2(false))throw new InvalidOperationException("Cannot update the parent assembly.");
+            last.Source.CheckedEdge();
+            tx.End();
+        }
+        catch{tx.Abort();throw;}
+        history.Pop();
+        standard=last.Standard;
+        Pending.RemoveRange(last.Pending,Pending.Count-last.Pending);
+        Unavailable=last.Skipped;
+        if(first)
+        {
+            var previous=route;
+            route=null;instance=null;
+            try { previous.ReleaseReference(); }
+            catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);}
+        }
+        return last.Source;
+    }
+
+    internal static string ReadOrganization(Connection source)
+    {
+        try
+        {
+            var part=(Document)source.CheckedEdge().ContainingOccurrence.Definition.Document;
+            var properties=part.PropertySets["Design Tracking Properties"];
+            var value=properties.ItemByPropId[(int)PropertiesForDesignTrackingPropertiesEnum.kStandardsOrganizationDesignTrackingProperties];
+            return (value.Value as string)?.Trim()??"";
+        }
+        catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.Message);return "";}
+    }
     private void ReadStandard(Connection source)
     {
         try
@@ -112,9 +184,8 @@ internal sealed class RouteRun : IDisposable
             var edge = source.CheckedEdge();
             var definition = edge.ContainingOccurrence.Definition;
             var part = (Document)definition.Document;
-            var properties = part.PropertySets["Design Tracking Properties"];
-            var value = properties.ItemByPropId[(int)PropertiesForDesignTrackingPropertiesEnum.kStandardsOrganizationDesignTrackingProperties];
-            if (value.Value is string name && !string.IsNullOrWhiteSpace(name))
+            string name=ReadOrganization(source);
+            if (name.Length>0)
             {
                 standard = (name.Trim(), "", "");
                 if (definition is PartComponentDefinition component && component.IsContentMember)
@@ -188,6 +259,8 @@ internal sealed class RouteRun : IDisposable
             if(trim!=null && (route.Dirty || route.ComponentDefinition.ModelGeometryVersion!=originalVersion))
                 throw new InvalidOperationException("Route changed. Restart Reroute From.");
             var result=place(route,false);
+            // The first reroute edit also trims the original tail. Do not undo just half of it.
+            if(trim==null) history.Push(new Placement(this,source,result));
             trim=null;
             return result;
         }
@@ -222,6 +295,7 @@ internal sealed class RouteRun : IDisposable
             }
             catch { tx.Abort(); instance=null; throw; }
             route=doc;
+            history.Push(new Placement(this,source,outlet));
             return outlet;
         }
         catch { doc.Close(true); throw; }

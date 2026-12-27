@@ -25,7 +25,7 @@ internal static class CatalogTests
 
     internal static void Custom(Application app,AssemblyDocument doc)
     {
-        using var catalog=new ContentCatalog(app);
+        var catalog=new ContentCatalog(app);
         var folder=System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
         var builder=new RouteBuilder(app);
         var asm=doc.ComponentDefinition;
@@ -155,6 +155,35 @@ internal static class CatalogTests
         if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string? windowClass,string name);
+    internal static AutomationElement Picker(AutomationElement frame,string kind)
+    {
+        var title="Routing — "+kind+" library";
+        for(int i=0;i<360;i++)
+        {
+            var handle=FindWindow(null,title);
+            if(handle!=IntPtr.Zero)
+            {
+                var box=AutomationElement.FromHandle(handle);
+                if(box.Current.ProcessId==frame.Current.ProcessId)return box;
+            }
+            Thread.Sleep(250);
+        }
+        throw new Exception("No "+title);
+    }
+
+    internal static void Push(AutomationElement box,string text)
+    {
+        var action=box.FindFirst(TreeScope.Descendants,new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
+            new PropertyCondition(AutomationElement.NameProperty,text)));
+        Check(action!=null && action.Current.IsEnabled,"Unavailable "+text+" in "+string.Join(" | ",
+            box.FindAll(TreeScope.Descendants,Condition.TrueCondition).Cast<AutomationElement>().Select(c=>c.Current.Name).Take(35)));
+        ((InvokePattern)action!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Thread.Sleep(600);
+    }
+
     internal static void Panel(Application app,AssemblyDocument doc,bool finishOnly=false)
     {
         var catalog=new ContentCatalog(app);
@@ -214,6 +243,7 @@ internal static class CatalogTests
             }
             Straight("125");
             Click(panel,"Elbow");
+            Push(Picker(frame,"Elbow"),"Fabricated");
             double radius=10*(seed.Ports[0].Center-seed.Ports[1].Center).Length/Math.Sqrt(2);
             Type(panel,"Centerline radius (mm)",radius.ToString("0.#######",System.Globalization.CultureInfo.InvariantCulture));
             Click(panel,"Create elbow");
@@ -254,77 +284,45 @@ internal static class CatalogTests
         Check(Find(panel,"Confirm direction").Current.BoundingRectangle.Width>before.Width,"Button did not expand.");
         Click(panel,"Confirm direction");
         Check(panel.Current.BoundingRectangle.Width==panelWidth,"Width reset after direction confirmation.");
-        Find(panel,"Custom/Fabricated");
-        Click(panel,"Content Center");
-        var browser=Find(frame,"Routing — Content Center");
-        var searchWidth=Find(browser,"Find family").Current.BoundingRectangle.Width;
-        var rowsHeight=Find(browser,"Member rows").Current.BoundingRectangle.Height;
-        Enlarge(browser);
-        Check(Find(browser,"Find family").Current.BoundingRectangle.Width>searchWidth,"Filter did not expand.");
-        Check(Find(browser,"Member rows").Current.BoundingRectangle.Height>rowsHeight,"Rows did not expand.");
-        Click(browser,"Cancel");
-        Check(def.Occurrences.Count==1,"Cancel changed the assembly.");
-        Click(panel,"Content Center");
-        browser=Find(frame,"Routing — Content Center");
-        var watch=System.Diagnostics.Stopwatch.StartNew();
-        string state="";
-        while(watch.Elapsed.TotalSeconds<120)
+        foreach(string option in new[]{"Straight","Reducer","Elbow","Tee","Flange","Undo"}) Find(panel,option);
+        Check(!Find(panel,"Undo").Current.IsEnabled,"Undo before placement");
+        foreach(string kind in new[]{"Reducer","Tee","Flange"})
         {
-            state=string.Join(" | ",browser.FindAll(TreeScope.Children,
-                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text))
-                .Cast<AutomationElement>().Select(e=>e.Current.Name));
-            if(state.Contains(" libraries") || state.Contains("Partial results")) break;
-            Thread.Sleep(400);
+            Click(panel,kind);
+            var box=Picker(frame,kind);
+            var values=box.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ComboBox));
+            Check(values.Count==3,"Missing filters for "+kind);
+            Check(box.FindFirst(TreeScope.Descendants,new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty,"Select")))?.Current.IsEnabled==true,"No available sizes for "+kind);
+            Console.WriteLine(kind+" "+string.Join(" | ",box.FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text)).Cast<AutomationElement>().Select(o=>o.Current.Name)));
+            Push(box,"Back");
         }
-        Console.WriteLine("Catalog after "+watch.Elapsed+" "+state);
-        Check(state.Contains(" libraries") && !state.Contains(" 0 libraries "),"Discovery failed.");
-        void SelectFilter(string filter,string value)
+        Click(panel,"Elbow");
+        var picker=Picker(frame,"Elbow");
+        void Select(string label,string value)
         {
-            var combo=browser.FindFirst(TreeScope.Children,new AndCondition(
+            var combo=picker.FindFirst(TreeScope.Descendants,new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ComboBox),
-                new PropertyCondition(AutomationElement.NameProperty,filter)));
+                new PropertyCondition(AutomationElement.NameProperty,label)));
             var expand=(ExpandCollapsePattern)combo.GetCurrentPattern(ExpandCollapsePattern.Pattern);
             expand.Expand();
             Thread.Sleep(300);
-            var item=combo.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,value));
-            Check(item!=null,"Unavailable "+filter+" "+value);
-            ((SelectionItemPattern)item!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
-            if(expand.Current.ExpandCollapseState==ExpandCollapseState.Expanded) expand.Collapse();
-            Thread.Sleep(300);
-            var field=Find(browser,"Find family");
-            for(int i=0;i<300 && !field.Current.IsEnabled;i++)Thread.Sleep(200);
-            Check(field.Current.IsEnabled,"Family metadata unavailable");
-            Console.WriteLine("Selected "+filter+" "+value+" at "+watch.Elapsed);
+            var entry=combo.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,value));
+            Check(entry!=null,"Missing "+value+" in "+label);
+            ((SelectionItemPattern)entry!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+            if(expand.Current.ExpandCollapseState==ExpandCollapseState.Expanded)expand.Collapse();
+            Thread.Sleep(650);
         }
-        SelectFilter("Category","Structural Shapes:Round Tubes");
-        Type(browser,"Find family","NF A 49-004");
-        Click(browser,"Show sizes");
-        Type(browser,"Find member","10.2 x 1.6;Steel");
-        var tubeRows=Find(browser,"Member rows");
-        var first=tubeRows.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem));
-        ((SelectionItemPattern)first.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
-        Click(browser,"Check ports");
-        var parameters=Find(browser,"Routing — Custom member");
-        Find(parameters,"Custom parameters");
-        foreach(string caption in new[]{"Choose IPT file…","Cancel"})
-        {
-            var action=parameters.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,caption));
-            Check(action!=null && !action.Current.IsOffscreen && parameters.Current.BoundingRectangle.Contains(action.Current.BoundingRectangle),
-                "Missing or clipped custom action "+caption);
-            if(caption=="Cancel") ((InvokePattern)action!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-        }
-        Thread.Sleep(500);
-        Check(def.Occurrences.Count==1,"Parameter cancellation changed the assembly.");
-        SelectFilter("Category","Tube & Pipe:Fittings:Elbows");
-        SelectFilter("Library",family.Library);
-        SelectFilter("Organization",family.Organization);
-        Type(browser,"Find family",name);
-        Click(browser,"Show sizes");
-        Type(browser,"Find member","#1 ");
-        var list=Find(browser,"Member rows");
-        var row=list.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem));
-        ((SelectionItemPattern)row.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
-        Click(browser,"Check ports");
+        Select("Standard",family.Standard);
+        Select("Family",name+"   ·   "+family.Library);
+        Console.WriteLine(string.Join(" | ",picker.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text)).Cast<AutomationElement>().Select(o=>o.Current.Name)));
+        Check(picker.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"Content Center thumbnail"))!=null,
+            "DIN thumbnail unavailable");
+        Push(picker,"Select");
+        Find(panel,"Place fitting");
         Check(panel.Current.BoundingRectangle.Width==panelWidth,"Width reset on fitting selection.");
         foreach(var label in new[]{"Inlet","Continue from","Roll (degrees)","Place fitting"})
         {
@@ -342,12 +340,27 @@ internal static class CatalogTests
         var length=Find(panel,"Straight length (mm)").Current.BoundingRectangle;
         Enlarge(panel);
         Check(Find(panel,"Straight length (mm)").Current.BoundingRectangle.Width>length.Width,"Length field did not expand.");
-        Click(panel,"Back");
+        Type(panel,"Straight length (mm)","155");
+        Click(panel,"Create Straight");
+        Find(panel,"Finish");
+        var routeDef=(AssemblyComponentDefinition)def.Occurrences[2].Definition;
+        Check(routeDef.Occurrences.Count==2,"Straight not placed");
+        Click(panel,"Undo");
+        Check(routeDef.Occurrences.Count==1 && doc.Update2(false),"Undo did not restore previous end");
+        Click(panel,"Undo");
+        Find(panel,"Confirm direction");
+        Check(def.Occurrences.Count==1 && doc.Update2(false),"First placement undo failed");
+        Click(panel,"Confirm direction");
+        Click(panel,"Straight");
+        Type(panel,"Straight length (mm)","210");
+        Click(panel,"Create Straight");
+        Find(panel,"Finish");
         Click(panel,"Finish");
-        doc.Close(true);
-        System.IO.File.Delete(parentFile);
-        System.IO.File.Delete(Path.Combine(folder,"Route-001.iam"));
-        if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
-        Console.WriteLine("PASS catalog browser, cancellation, size selection, roll, standard member and return to Custom/Fabricated.");
+        Program.WaitForFinish(panel,app);
+        doc.Save();doc.Close(true);
+        var reopened=(AssemblyDocument)app.Documents.Open(parentFile,true);
+        Check(reopened.Update2(false) && reopened.ComponentDefinition.Occurrences.Count==2,"Failed to reopen after undo");
+        reopened.Close(true);
+        Console.WriteLine("PASS fitting filters, size selection, roll, DIN member, Undo twice and resume.");
     }
 }

@@ -89,9 +89,10 @@ internal static class FinishPolicy
         organization.Length == 0 || string.Equals(organization, candidate.Trim(), StringComparison.OrdinalIgnoreCase);
     internal static bool Category(string path, string kind)
     {
-        var leaf = path.Split(':', '/', '\\').Last().Trim();
-        return string.Equals(leaf, kind, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(leaf, kind + "s", StringComparison.OrdinalIgnoreCase) ||
-               (kind == "Cross" && string.Equals(leaf, "Crosses", StringComparison.OrdinalIgnoreCase));
+        var parts = path.Split(':','/','\\').Select(s=>s.Trim()).ToArray();
+        if (CatalogIndex.ExcludedPath(path)) return false;
+        return parts.Any(p=>p.Equals(kind,StringComparison.OrdinalIgnoreCase) ||
+            p.Equals(kind+"s",StringComparison.OrdinalIgnoreCase) ||
+            (kind=="Cross" && p.Equals("Crosses",StringComparison.OrdinalIgnoreCase)));
     }
 }

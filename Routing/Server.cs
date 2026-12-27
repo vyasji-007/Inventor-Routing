@@ -37,11 +37,49 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         catch { Deactivate(); throw; }
     }
 
+    private RoutingLibrary? library;
+    private ButtonDefinition updateCenter=null!,customLibrary=null!;
+    private void ManageCustom(NameValueMap context)
+    {
+        if(panel!=null || creating)return;
+        creating=true;
+        try{using var box=new CustomLibrary(Library(),false);box.ShowDialog(this);}
+        catch(Exception ex){ShowError(ex);}
+        finally{creating=false;}
+    }
+    private RoutingLibrary Library()
+    {
+        catalog??=new ContentCatalog(app);
+        var key=catalog.ProjectCache() ?? throw new InvalidOperationException("Choose an active Inventor project before using Routing Library.");
+        if(library?.Key!=key) library=new RoutingLibrary(app,key);
+        return library;
+    }
+    private void UpdateCenter(NameValueMap context)
+    {
+        if(panel!=null || creating) return;
+        creating=true;
+        try
+        {
+            var lib=Library();
+            if(lib.Ensure(this,true))
+            {
+                catalog=null;
+                app.StatusBarText=$"Routing library updated. {lib.Families.Length:N0} families.";
+            }
+        }
+        catch(Exception ex){ShowError(ex);}
+        finally {creating=false;}
+    }
+
     private void Register()
     {
         command = Button("Route Start","Start",
-            "Use Content Center or Custom/Fabricated parts and continue from each free end.");
+            "Choose a Straight or fitting and continue at the free end.");
         command.OnExecute += Start;
+        customLibrary=Button("Custom Library","CustomLibrary","Choose or update a custom component folder for Insert Inline.");
+        customLibrary.OnExecute+=ManageCustom;
+        updateCenter=Button("Update Content Center","UpdateCenter","Rebuild the active project's Routing library.");
+        updateCenter.OnExecute+=UpdateCenter;
         RegisterEditors();
         ribbonEvents = app.UserInterfaceManager.UserInterfaceEvents;
         ribbonEvents.OnResetRibbonInterface += ResetRibbon;
@@ -63,7 +101,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         foreach (RibbonPanel item in tab.RibbonPanels)
             if (item.InternalName == PanelName) { group = item; break; }
         group ??= tab.RibbonPanels.Add("Routing",PanelName,Client);
-        foreach(var button in new[]{command,editPart,changeSize,insertInline,reroute})
+        foreach(var button in new[]{command,editPart,changeSize,insertInline,reroute,updateCenter,customLibrary})
         {
             bool present=false;
             foreach(CommandControl item in group.CommandControls)
@@ -95,7 +133,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             panel.PreviewChanged += Resume;
             panel.CreateRequested += Create;
             panel.BrowseRequested += Browse;
-            panel.ComponentRequested += BrowseComponent;
+            panel.UndoRequested += Undo;
             panel.PlaceRequested += Place;
             panel.FormClosed += Closed;
             var area = Forms.Screen.FromHandle(new IntPtr(app.MainFrameHWND)).WorkingArea;
@@ -127,7 +165,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             selection.OnSelect += Selected;
         }
         interaction.StatusBarText = continuing ?
-            "Choose a Content Center or Custom/Fabricated part. Finish or Esc keeps placed parts." :
+            "Choose a Straight or fitting. Finish or Esc keeps placed parts." :
             "Select a circular edge and confirm the arrow. Esc to close.";
         interaction.Start();
     }
@@ -170,10 +208,25 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         catch (COMException) { Finish(true); }
     }
 
+    private bool drawing;
     private void Resume()
     {
-        try { Draw(app.ActiveView); }
+        if(drawing || stopping || interaction==null || panel==null || port==null)return;
+        drawing=true;
+        try
+        {
+            try { Draw(app.ActiveView); }
+            catch(COMException ex) when(ex.ErrorCode==unchecked((int)0x80004005) && arrow!=null)
+            {
+                // Closing an undone route can invalidate Inventor's overlay after the solve.
+                // Renew only the interaction graphics. Never replay a placement or deletion.
+                EndInteraction(true);
+                BeginInteraction(panel.Continuing);
+                Draw(app.ActiveView);
+            }
+        }
         catch (Exception ex) { Finish(true); ShowError(ex); }
+        finally { drawing=false; }
     }
 
     private void Flip()
@@ -184,7 +237,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private void EditSources() => WithAssembly(port,(doc,current,palette)=>
     {
-        sources.Edit(palette,app,current,catalog??=new ContentCatalog(app));
+        sources.Index=Library();
+        sources.Edit(palette,app,current,catalog!);
         return null;
     });
 
@@ -223,37 +277,38 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         else if(notice.Length>0)Disconnect(()=>FinishDialog.Warn(this,notice));
     }
 
-    private void Browse() => WithAssembly(port,(doc,current,palette)=>
+    private void Browse(string kind) => WithAssembly(port,(doc,current,palette)=>
     {
-        catalog ??= new ContentCatalog(app);
-        catalog.Prepare();
-        using var browser=new CatalogBrowser(catalog,current);
-        if(browser.ShowDialog(this)==Forms.DialogResult.OK && browser.Selected!=null)
-        {
-            current.CheckedEdge();
-            palette.DisplayMember(browser.Selected);
-        }
+        var lib=Library();
+        if(!lib.Ensure(palette))return null;
+        sources.Index=lib;
+        using var browser=new FittingPicker(lib,catalog!,kind,current,run?.Organization??RouteRun.ReadOrganization(current));
+        if(browser.ShowDialog(palette)!=Forms.DialogResult.OK)return null;
+        current.CheckedEdge();
+        if(browser.Fabricate)palette.Fabricate(kind);
+        else if(browser.Selected!=null)palette.DisplayMember(browser.Selected);
         return null;
+    });
+
+    private void Undo()=>WithAssembly(port,(doc,current,palette)=>
+    {
+        if(run?.CanUndo!=true)return null;
+        var prior=run.Undo(current);
+        if(run.Detached)
+        {
+            run.Dispose();
+            run=null;
+            palette.ResetName();
+            app.StatusBarText="Route removed. Saved files retained. Choose a new name or leave it blank.";
+        }
+        return prior;
     });
 
     private string? ChooseComponent(Forms.IWin32Window owner)
     {
-        using var dialog=new Forms.OpenFileDialog {
-            Title="Choose a valve, instrument or other inline component",
-            Filter="Inventor components (*.ipt, *.iam)|*.ipt;*.iam",RestoreDirectory=true
-        };
-        return dialog.ShowDialog(owner)==Forms.DialogResult.OK ? dialog.FileName : null;
+        using var dialog=new CustomLibrary(Library(),true);
+        return dialog.ShowDialog(owner)==Forms.DialogResult.OK ? dialog.Selected : null;
     }
-
-    private void BrowseComponent() => WithAssembly(port,(doc,current,palette)=>
-    {
-        var path=ChooseComponent(palette);
-        if(path==null) return null;
-        var member=CatalogMember.OpenComponent(app,path,current);
-        current.CheckedEdge();
-        palette.DisplayMember(member);
-        return null;
-    });
 
     private void Place(CatalogPlacement plan) => Append(plan.Source,r=>r.Add(plan,panel?.FittingType??""));
     private void Create(Segment segment) => Append(segment.Inlet,r=>r.Add(segment));
@@ -297,7 +352,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 var outlet=action(doc,expected,panel);
                 if(panel==null || outlet==null) return;
                 port=outlet;
-                panel.Display(outlet,true);
+                panel.CanUndo=run?.CanUndo==true;
+                panel.Display(outlet,run!=null);
                 try { run?.Update(); }
                 catch { Finish(false); throw; }
                 var view=app.ActiveView;
@@ -370,7 +426,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 panel.PreviewChanged -= Resume;
                 panel.CreateRequested -= Create;
                 panel.BrowseRequested -= Browse;
-                panel.ComponentRequested -= BrowseComponent;
+                panel.UndoRequested -= Undo;
                 panel.PlaceRequested -= Place;
                 Disconnect(panel.Dispose);
             }
@@ -396,10 +452,12 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     public void Deactivate()
     {
         Disconnect(()=>Finish(true));
-        if(catalog!=null) Disconnect(catalog.Dispose);
         catalog=null;
         if(documentEvents!=null) Disconnect(()=>documentEvents.OnDeactivateDocument -= OnDeactivate);
         if(ribbonEvents!=null) Disconnect(()=>ribbonEvents.OnResetRibbonInterface -= ResetRibbon);
+        if(customLibrary!=null) Disconnect(()=>customLibrary.OnExecute-=ManageCustom);
+        if(updateCenter!=null) Disconnect(()=>updateCenter.OnExecute-=UpdateCenter);
+        library=null;
         UnregisterEditors();
         if(command!=null) Disconnect(()=>command.OnExecute -= Start);
         documentEvents = null!;

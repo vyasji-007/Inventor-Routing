@@ -8,10 +8,43 @@ using System.Linq;
 internal static class PanelTest
 {
     const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static void TestStore(Assembly assembly)
+    {
+        const BindingFlags methods=BindingFlags.NonPublic|BindingFlags.Static;
+        var store=assembly.GetType("Routing.Store",true)!;
+        var read=store.GetMethod("Read",methods)!.MakeGenericMethod(typeof(string[]));
+        var write=store.GetMethod("Write",methods)!.MakeGenericMethod(typeof(string[]));
+        string path=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid()+".json");
+        try
+        {
+            string[]? Load()=>(string[]?)read.Invoke(null,new object[]{path});
+            if(Load()!=null)throw new Exception("Unexpected index");
+            foreach(string name in new[]{"DIN 11852","Company Ü"})
+            {
+                write.Invoke(null,new object[]{path,new[]{name}});
+                System.IO.File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-30));
+                if(Load()?.Single()!=name)throw new Exception("Persistent index lost or expired");
+            }
+            System.IO.File.WriteAllText(path,"{broken");
+            if(Load()!=null)throw new Exception("Corrupt index accepted");
+        }
+        finally{System.IO.File.Delete(path);}
+        var family=assembly.GetType("Routing.FamilyEntry",true)!;
+        bool Hygiene(string text)
+        {
+            var entry=Activator.CreateInstance(family,"Elbows","Company","",text,"Elbow","id");
+            return (bool)family.GetProperty("Hygienic",Private)!.GetValue(entry)!;
+        }
+        if(!Hygiene("DIN EN 10357-A") || !Hygiene("DIN 11852") || !Hygiene("ASME BPE") ||
+            Hygiene("DIN 2605") || Hygiene("Model 10357"))throw new Exception("Hygienic filter");
+        Console.WriteLine("PASS persistent index, refresh, corruption recovery and hygienic filters.");
+    }
+
     [STAThread]
     static void Main()
     {
         var assembly = Assembly.Load("InventorRouting");
+        TestStore(assembly);
         var panel = assembly.GetType("Routing.PreviewPanel", true)!;
         var step = panel.GetNestedType("Step", BindingFlags.NonPublic)!;
         var fxType = assembly.GetType("Routing.Expressions", true)!;
@@ -51,6 +84,13 @@ internal static class PanelTest
                 var controls = window.Controls.Cast<Control>().Where(c => c.Visible).ToArray();
                 if (!window.ClientRectangle.Contains(cancel.Bounds) || !Find("fx").Enabled ||
                     controls.Any(c => c != cancel && c.Bounds.IntersectsWith(cancel.Bounds))) throw new Exception("Cancel clipped on " + state);
+                if (state=="Next" || state=="Finish")
+                {
+                    foreach(var option in new[]{"Straight","Reducer","Elbow","Tee","Flange","Undo"}) Find(option);
+                    if(controls.Any(c=>c.Text=="Content Center" || c.Text=="Custom component…") ||
+                       controls.OfType<Button>().Any(b=>controls.OfType<Button>().Any(a=>a!=b && a.Bounds.IntersectsWith(b.Bounds))))
+                        throw new Exception("Overlapping or outdated choices");
+                }
                 if (state == "Finish" && !Find("Finish parts…").Enabled) throw new Exception("Sources disabled");
             }
             if (state == "Finish") { Find("Finish").PerformClick(); if (!finished) throw new Exception("Finish not raised"); }

@@ -114,23 +114,14 @@ internal sealed class MemberInput
     }
 }
 
-internal sealed class ContentCatalog : IDisposable
+internal sealed class ContentCatalog
 {
     private readonly Application app;
     internal AssemblyDocument Assembly => (AssemblyDocument)app.ActiveDocument;
-    private IEnumerator<bool>? scan;
-    private readonly List<(string path,CatalogFamily[] items)> recent=new();
-    private string? cacheFile;
-    private DateTime expires;
     internal string? LastCategory { get; set; }
-    internal List<CatalogCategory> Categories { get; }=new();
-    internal int FamilyCount { get; private set; }
-    internal int Skipped { get; private set; }
-    internal string? Error { get; private set; }
-    internal bool Complete { get; private set; }
     internal ContentCatalog(Application app) { this.app=app; }
 
-    private string? ProjectCache()
+    internal string? ProjectCache()
     {
         try
         {
@@ -153,164 +144,6 @@ internal sealed class ContentCatalog : IDisposable
             return string.IsNullOrEmpty(root) ? null : System.IO.Path.Combine(root,"InventorRouting","Index-v1",key+".json");
         }
         catch(Exception ex) { Trace.WriteLine(ex.Message); return null; }
-    }
-
-    internal void Prepare(bool refresh=false)
-    {
-        var file=ProjectCache();
-        if(!refresh && file!=null && file==cacheFile && DateTime.UtcNow<expires &&
-            (!Complete || (Error==null && Skipped==0 && Categories.Count>0))) return;
-        Dispose();
-        Categories.Clear();
-        LastCategory=null;
-        FamilyCount=Skipped=0;
-        Error=null;
-        Complete=false;
-        cacheFile=file;
-        expires=DateTime.UtcNow.AddDays(1);
-        if(!refresh && file!=null && CatalogIndex.Read(file) is CatalogCategory[] cached)
-        {
-            Categories.AddRange(cached);
-            expires=System.IO.File.GetLastWriteTimeUtc(file).AddDays(1);
-            FamilyCount=(int)Math.Min(int.MaxValue,cached.Sum(c=>(long)c.Count));
-            Complete=true;
-            return;
-        }
-        scan=Discover().GetEnumerator();
-    }
-
-    // Only the open browser advances this iterator, always on Inventor's UI thread.
-    internal void ScanSlice()
-    {
-        if(Complete || scan==null) return;
-        var timer=Stopwatch.StartNew();
-        try
-        {
-            do
-            {
-                if(scan.MoveNext()) continue;
-                Complete=true;
-                scan.Dispose();
-                scan=null;
-                if(cacheFile!=null && Skipped==0 && Categories.Count>0)
-                {
-                    try { CatalogIndex.Save(cacheFile,Categories.ToArray()); }
-                    catch(Exception ex) { Trace.WriteLine(ex.Message); }
-                }
-                return;
-            } while(timer.ElapsedMilliseconds<25);
-        }
-        catch(Exception ex) { Error=ex.Message; Complete=true; }
-    }
-
-    private IEnumerable<bool> Discover()
-    {
-        var pending=new Stack<(ContentTreeViewNode node,string[] ids)>();
-        var root=app.ContentCenter.TreeViewTopNode;
-        if(root==null) yield break;
-        pending.Push((root,Array.Empty<string>()));
-        while(pending.Count>0)
-        {
-            var (node,ids)=pending.Pop();
-            yield return true;
-            ContentFamiliesEnumerator families;
-            string path;
-            int count;
-            try
-            {
-                foreach(ContentTreeViewNode child in node.ChildNodes)
-                    pending.Push((child,ids.Concat(new[]{child.InternalName}).ToArray()));
-                families=node.Families;
-                count=families.Count;
-                if(count==0) continue;
-                path=node.FullTreeViewPath;
-            }
-            catch(COMException) { Skipped++; continue; }
-            var libraries=new HashSet<string>();
-            for(int i=1;i<=count;i++)
-            {
-                try { libraries.Add(families[i].LibraryName ?? ""); FamilyCount++; }
-                catch(COMException) { Skipped++; }
-                yield return true;
-            }
-            Categories.Add(new CatalogCategory { Category=path,PathIds=ids,Libraries=libraries.ToArray(),Count=count });
-        }
-    }
-
-    // A cold Finish only needs matching categories. Leave full library discovery to the browser.
-    private readonly Dictionary<string, CatalogFamily[]> fittingFamilies = new();
-    internal IEnumerable<string> FindFittings(string kind, List<CatalogFamily> result)
-    {
-        Prepare();
-        if (Complete && Error == null && Skipped == 0)
-        {
-            foreach (var path in Categories.Select(c => c.Category).Distinct().Where(p => FinishPolicy.Category(p, kind)))
-            {
-                yield return "Checking " + path;
-                result.AddRange(Load(path));
-            }
-            if (Skipped != 0) throw new InvalidOperationException("Library index incomplete");
-            yield break;
-        }
-        if (!fittingFamilies.TryGetValue(kind, out var found))
-        {
-            var matches = new List<CatalogFamily>();
-            var pending = new Stack<ContentTreeViewNode>();
-            pending.Push(app.ContentCenter.TreeViewTopNode);
-            while (pending.Count > 0)
-            {
-                var node = pending.Pop();
-                yield return "Finding " + kind + " categories…";
-                foreach (ContentTreeViewNode child in node.ChildNodes) pending.Push(child);
-                if (!FinishPolicy.Category(node.DisplayName, kind)) continue;
-                string path = node.FullTreeViewPath;
-                foreach (ContentFamily family in node.Families)
-                {
-                    matches.Add(new CatalogFamily(family, path));
-                    yield return "Checking " + path;
-                }
-            }
-            fittingFamilies[kind] = found = matches.ToArray();
-        }
-        result.AddRange(found);
-    }
-
-    internal CatalogFamily[] Load(string path)
-    {
-        int index=recent.FindIndex(c=>c.path==path);
-        if(index>=0)
-        {
-            var hit=recent[index];
-            recent.RemoveAt(index);
-            recent.Add(hit);
-            return hit.items;
-        }
-        var found=new List<CatalogFamily>();
-        foreach(var category in Categories.Where(c=>c.Category==path))
-        {
-            var node=app.ContentCenter.TreeViewTopNode;
-            foreach(var id in category.PathIds)
-                node=node.ChildNodes.Cast<ContentTreeViewNode>().FirstOrDefault(n=>n.InternalName==id)
-                    ?? throw new InvalidOperationException("Category unavailable. Refresh the library index.");
-            if(node.FullTreeViewPath!=path) throw new InvalidOperationException("Category changed. Refresh the library index.");
-            foreach(ContentFamily family in node.Families)
-            {
-                try { found.Add(new CatalogFamily(family,path)); }
-                catch(COMException) { Skipped++; }
-            }
-        }
-        var items=found.ToArray();
-        if(recent.Count==3) recent.RemoveAt(0);
-        recent.Add((path,items));
-        return items;
-    }
-
-    public void Dispose()
-    {
-        scan?.Dispose();
-        scan=null;
-        recent.Clear();
-        fittingFamilies.Clear();
     }
 
     internal CatalogMember Inspect(CatalogRow choice,string? destination=null,MemberInput[]? inputs=null)

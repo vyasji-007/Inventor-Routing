@@ -15,6 +15,7 @@ namespace Routing;
 internal sealed class FinishSources
 {
     internal static readonly string[] Kinds = { "Elbow", "Reducer", "Tee", "Flange", "Wye", "Bend", "Cross" };
+    internal RoutingLibrary? Index { get; set; }
     private readonly List<(string Kind, CatalogMember Member)> selected = new();
     private readonly Dictionary<string, CatalogFamily> preferred = new();
     internal void Edit(IWin32Window owner, App app, Connection source, ContentCatalog catalog)
@@ -65,8 +66,8 @@ internal sealed class FinishSources
         actions.Controls.Add(kind);
         Option("Content Center…", () =>
         {
-            catalog.Prepare();
-            using var browser = new CatalogBrowser(catalog, source, true);
+            if(Index==null || !Index.Ensure(box))return;
+            using var browser = new CatalogBrowser(catalog, source, Index);
             if (browser.ShowDialog(box) != DialogResult.OK) return;
             if (browser.Selected != null) Add(browser.Selected);
             else if (browser.Preferred != null)
@@ -134,9 +135,13 @@ internal sealed class FinishSources
         if (scoped) families.Add(chosen!);
         else
         {
-            foreach (var progress in catalog.FindFittings(target.Kind, families)) yield return progress;
-            if (standard.Organization.Length > 0)
-                families.RemoveAll(f => !FinishPolicy.Relevant(standard.Organization, f.Organization));
+            if (Index == null) throw new InvalidOperationException("Routing index unavailable. Use Update Content Center.");
+            foreach (var entry in Index.Families.Where(e => FinishPolicy.Category(e.Category,target.Kind) &&
+                         FinishPolicy.Relevant(standard.Organization,e.Organization)))
+            {
+                yield return entry.Name;
+                families.Add(new CatalogFamily(Index.Resolve(entry),entry.Category));
+            }
         }
         // Prefer the exact previous member only when category, standard and all ports agree.
         if (!scoped && standard.Family.Length > 0 && standard.Row.Length > 0)

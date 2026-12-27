@@ -9,6 +9,7 @@ namespace Routing;
 internal sealed class CatalogBrowser : RoutingWindow
 {
     private readonly ContentCatalog catalog;
+    private readonly RoutingLibrary index;
     private readonly Connection source;
     private readonly ComboBox category,standard,libraryFilter;
     private readonly ListBox families,rows;
@@ -17,7 +18,7 @@ internal sealed class CatalogBrowser : RoutingWindow
     private readonly Button inspect,load;
     private readonly Timer monitor=new() { Interval=15 };
     private readonly List<CatalogFamily> choices=new();
-    private readonly Queue<CatalogFamily> pending=new();
+    private readonly Queue<FamilyEntry> pending=new();
     private bool indexed,resetting;
     private int failed;
     private CatalogRow[] members=Array.Empty<CatalogRow>();
@@ -25,8 +26,9 @@ internal sealed class CatalogBrowser : RoutingWindow
 
     internal CatalogFamily? Preferred {get;private set;}
 
-    internal CatalogBrowser(ContentCatalog catalog,Connection source,bool forFinish=false)
+    internal CatalogBrowser(ContentCatalog catalog,Connection source,RoutingLibrary index)
     {
+        this.index=index;
         this.catalog=catalog;
         this.source=source;
         ForeColor=Color.FromArgb(24,46,62);
@@ -86,7 +88,6 @@ internal sealed class CatalogBrowser : RoutingWindow
         rows.HorizontalScrollbar=true;
         status=Caption("",18,475,684,52);
         status.Font=new Font(Font.FontFamily,9);
-        if(forFinish)
         {
             var use=Input<Button>("Use family",204,530,185,38);
             use.Text="Use family";
@@ -134,7 +135,7 @@ internal sealed class CatalogBrowser : RoutingWindow
             ResetRows();
             libraryFilter.Enabled=category.Enabled=standard.Enabled=familyFilter.Enabled=false;
             scanStatus.ForeColor=ForeColor;
-            catalog.Prepare(true);
+            index.Ensure(this,true);
             monitor.Start();
             UpdateIndex();
         });
@@ -181,7 +182,7 @@ internal sealed class CatalogBrowser : RoutingWindow
     private void LoadCategories()
     {
         var lib=Value(libraryFilter);
-        Fill(category,catalog.Categories.Where(f=>lib==null || f.Libraries.Contains(lib)).Select(f=>f.Category));
+        Fill(category,index.Families.Where(f=>lib==null || f.Library==lib).Select(f=>f.Category));
         int last=category.Items.IndexOf(catalog.LastCategory ?? "");
         if(last>0) category.SelectedIndex=last;
         else if(category.Items.Count==2) category.SelectedIndex=1;
@@ -190,25 +191,13 @@ internal sealed class CatalogBrowser : RoutingWindow
     private void UpdateIndex()
     {
         if(indexed) { ReadDetails(); return; }
-        var index=catalog.Categories;
-        if(!catalog.Complete) catalog.ScanSlice();
-        if(!catalog.Complete)
-        {
-            scanStatus.Text=$"Scanning Content Center…  {catalog.FamilyCount:N0} families";
-            return;
-        }
         monitor.Stop();
-        Fill(libraryFilter,index.SelectMany(f=>f.Libraries));
+        Fill(libraryFilter,index.Families.Select(f=>f.Library));
         LoadCategories();
-        scanStatus.Text=$"{libraryFilter.Items.Count-1} libraries   ·   {category.Items.Count-1} categories   ·   {catalog.FamilyCount:N0} families";
-        if(catalog.Skipped>0 || catalog.Error!=null)
-        {
-            scanStatus.ForeColor=Color.Firebrick;
-            scanStatus.Text=$"Partial results. Skipped {catalog.Skipped}. "+catalog.Error;
-        }
+        scanStatus.Text=$"{libraryFilter.Items.Count-1} libraries   ·   {category.Items.Count-1} categories   ·   {index.Families.Length:N0} families";
         indexed=true;
         LoadCategory();
-        if(index.Count==0) status.Text="No available families. Check the active project's library configuration and access.";
+        if(index.Families.Length==0) status.Text="No available families. Check the active project's library configuration and access.";
     }
 
     private void LoadCategory()
@@ -230,7 +219,7 @@ internal sealed class CatalogBrowser : RoutingWindow
             return;
         }
         var lib=Value(libraryFilter);
-        foreach(var family in catalog.Load(path))
+        foreach(var family in index.Families.Where(f=>f.Category==path))
             if(lib==null || family.Library==lib) pending.Enqueue(family);
         monitor.Interval=20;
         ReadDetails();
@@ -242,15 +231,16 @@ internal sealed class CatalogBrowser : RoutingWindow
         var clock=System.Diagnostics.Stopwatch.StartNew();
         while(pending.Count>0 && clock.ElapsedMilliseconds<50)
         {
-            var family=pending.Dequeue();
+            var entry=pending.Dequeue();
             try
             {
+                var family=new CatalogFamily(index.Resolve(entry),entry.Category);
                 _=family.Name;
                 _=family.Standard;
                 _=family.Organization;
                 choices.Add(family);
             }
-            catch(System.Runtime.InteropServices.COMException) { failed++; }
+            catch(Exception ex) when(ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { failed++; }
         }
         if(pending.Count>0)
         {

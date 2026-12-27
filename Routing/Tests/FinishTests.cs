@@ -58,6 +58,17 @@ internal static class FinishTests
                     foreach (int matches in new[] { 0, 1, 2 })
                         Require(FinishPolicy.Allow(finish, cancel, matches, complete) == (finish && !cancel && complete && matches == 1), "Unsafe replacement gate");
         Require(FinishPolicy.Category("Tube & Pipe:Fittings:Elbows", "Elbow") && !FinishPolicy.Category("Valves", "Tee"), "Wrong category");
+        Require(FinishPolicy.Category("Tube & Pipe:Fittings:Tees:Reduced Tees","Tee") &&
+            FinishPolicy.Category("Tube & Pipe:Fittings:Elbows:Street Elbows","Elbow") &&
+            !FinishPolicy.Category("Structural Shapes:Tees","Tee") &&
+            !FinishPolicy.Category("Fasteners:Nuts:Hex - Flanged","Flange"),"Fitting group leak");
+        foreach(var name in new[]{"Fasteners","Structural Shapes","Features","IDF","Other Parts","Shaft Parts","Sheet Metal"})
+            Require(CatalogIndex.ExcludedPath("Company:"+name.ToUpperInvariant()+":Elbows") &&
+                !FinishPolicy.Category(name+":Elbows","Elbow"),"Excluded branch "+name);
+        Require(CatalogIndex.Skip("Translated","{E4DA775C-781D-43D5-AF7C-5136215CF5A6}") &&
+            !CatalogIndex.ExcludedPath("Tube & Pipe:Fittings:Tees") && !CatalogIndex.Skip("Other Parts Co."),
+            "Incorrect category exclusions");
+        Console.WriteLine("PASS seven excluded category branches, translated stock identifiers and exact names.");
         Require(FinishPolicy.ValidInput("Length / 2 + 10 mm") && !FinishPolicy.ValidInput(" ") &&
             !FinishPolicy.ValidInput("1\n2") && !FinishPolicy.ValidInput(new string('a', 513)), "Expression input bounds");
         Console.WriteLine("PASS explicit Finish, cancellation, ambiguous or incomplete search and fx input bounds.");

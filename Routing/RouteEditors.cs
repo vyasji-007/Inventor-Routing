@@ -219,7 +219,7 @@ public sealed partial class Server
         using var dialog=new RouteDialog(top,"Change Size",430);
         var row=dialog.SelectSize(this,new CatalogFamily(family,""),RouteInfo.Read(item,"Row"));
         if(row==null) return;
-        using var lookup=new ContentCatalog(app);
+        var lookup=new ContentCatalog(app);
         var member=CatalogBrowser.Retrieve(this,lookup,row);
         if(member==null) return;
         member.VerifyFile();
