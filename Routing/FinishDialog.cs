@@ -89,7 +89,7 @@ internal sealed class FinishDialog : Form
 
     private IEnumerable<string> Process(RouteRun run, ContentCatalog catalog, FinishSources sources)
     {
-        var cache = new Dictionary<string, List<CatalogMember>>();
+        var cache = new Dictionary<((string, string, string), string), List<CatalogMember>>();
         foreach (var request in run.Pending)
         {
             if (cancelled) yield break;
@@ -97,8 +97,9 @@ internal sealed class FinishDialog : Form
             Replacement target;
             try { target = run.Resolve(request); }
             catch (Exception ex) { warnings.Add(request.Name + " — " + ex.Message); continue; }
-            string key = target.Kind + "/" + string.Join("/", target.Ports.Select(p => Math.Round(p.OD, 6)).OrderBy(d => d));
-            if (!cache.TryGetValue(key, out var list))
+            var key = (target.Standard, target.Kind + "/" + string.Join("/", target.Ports.Select(p => Math.Round(p.OD, 6)).OrderBy(d => d)));
+            if (!cache.TryGetValue(key, out var list) ||
+                (target.Standard.Family.Length > 0 && list.Count == 1 && Fit.Find(list[0].Ports, target.Ports) == null))
             {
                 list = new List<CatalogMember>();
                 using var search = sources.Search(catalog, target, list.Add).GetEnumerator();
@@ -110,7 +111,7 @@ internal sealed class FinishDialog : Form
                     yield return search.Current;
                 }
                 if (failed) continue;
-                cache.Add(key, list);
+                if (target.Standard.Family.Length == 0 || list.Count == 1) cache[key] = list;
             }
             if (cancelled) yield break;
             try

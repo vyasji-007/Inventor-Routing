@@ -85,6 +85,8 @@ internal static class FinishPolicy
         explicitFinish && !cancelled && complete && matches == 1;
     internal static bool ValidInput(string expression) => !string.IsNullOrWhiteSpace(expression) &&
         expression.Length <= 512 && !expression.Any(char.IsControl);
+    internal static bool Relevant(string organization, string candidate) =>
+        organization.Length == 0 || string.Equals(organization, candidate.Trim(), StringComparison.OrdinalIgnoreCase);
     internal static bool Category(string path, string kind)
     {
         var leaf = path.Split(':', '/', '\\').Last().Trim();

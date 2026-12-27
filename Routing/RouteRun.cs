@@ -104,7 +104,31 @@ internal sealed class RouteRun : IDisposable
         return Path.Combine(folder,name+".iam");
     }
 
-    internal readonly List<(string Name,string Kind,string File)> Pending=new();
+    private (string Organization, string Family, string Row) standard = ("", "", "");
+    private void ReadStandard(Connection source)
+    {
+        try
+        {
+            var edge = source.CheckedEdge();
+            var definition = edge.ContainingOccurrence.Definition;
+            var part = (Document)definition.Document;
+            var properties = part.PropertySets["Design Tracking Properties"];
+            var value = properties.ItemByPropId[(int)PropertiesForDesignTrackingPropertiesEnum.kStandardsOrganizationDesignTrackingProperties];
+            if (value.Value is string name && !string.IsNullOrWhiteSpace(name))
+            {
+                standard = (name.Trim(), "", "");
+                if (definition is PartComponentDefinition component && component.IsContentMember)
+                {
+                    var metadata = part.PropertySets["Content Library Component Properties"];
+                    standard = (name.Trim(), Convert.ToString(metadata["FamilyId"].Value) ?? "",
+                        Convert.ToString(metadata["MemberId"].Value) ?? "");
+                }
+            }
+        }
+        catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+    }
+
+    internal readonly List<(string Name,string Kind,string File,(string Organization,string Family,string Row) Standard)> Pending=new();
     internal int Unavailable { get; private set; }
 
     private Connection Track(Connection outlet,string kind)
@@ -115,17 +139,17 @@ internal sealed class RouteRun : IDisposable
             try
             {
                 var occurrence=outlet.CheckedEdge().ContainingOccurrence;
-                Pending.Add((occurrence.Name,kind,((Document)occurrence.Definition.Document).FullFileName));
+                Pending.Add((occurrence.Name,kind,((Document)occurrence.Definition.Document).FullFileName,standard));
             }
             catch(Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); Unavailable++; }
         }
         return outlet;
     }
 
-    internal Replacement Resolve((string Name,string Kind,string File) request)
+    internal Replacement Resolve((string Name,string Kind,string File,(string Organization,string Family,string Row) Standard) request)
     {
         CheckFrame();
-        var target=new Replacement(route!.ComponentDefinition.Occurrences.ItemByName[request.Name],request.Kind);
+        var target=new Replacement(route!.ComponentDefinition.Occurrences.ItemByName[request.Name],request.Kind,request.Standard);
         if(target.Path!=request.File)throw new InvalidOperationException("Fitting replaced during routing.");
         return target;
     }
@@ -145,12 +169,17 @@ internal sealed class RouteRun : IDisposable
         return Track(Append(segment.Inlet,segment.Inlet.OD!.Value,(doc,first)=>new RouteBuilder(app,trim).Create(doc,segment,path,first)),segment.Prefix);
     }
 
-    internal Connection Add(CatalogPlacement plan,string kind="") =>
-        Track(Append(plan.Source,plan.Inlet.OD,(doc,first)=>new RouteBuilder(app,trim).PlaceCatalog(doc,plan,first)),
+    internal Connection Add(CatalogPlacement plan,string kind="")
+    {
+        var outlet = Track(Append(plan.Source,plan.Inlet.OD,(doc,first)=>new RouteBuilder(app,trim).PlaceCatalog(doc,plan,first)),
             plan.Member.FamilyId==null ? kind : "");
+        if (plan.Member.FamilyId != null) ReadStandard(outlet);
+        return outlet;
+    }
 
     private Connection Append(Connection source,double inletOD,Func<AssemblyDocument,bool,Connection> place)
     {
+        if (route == null || trim != null) ReadStandard(source);
         if(!parent.IsModifiable || (parent.RequiresUpdate && !parent.Update2(false)))
             throw new InvalidOperationException("Update the parent assembly and check edit access.");
         if(route!=null)

@@ -128,34 +128,49 @@ internal sealed class FinishSources
             yield break;
         }
         bool scoped = preferred.TryGetValue(target.Kind, out var chosen);
-        if (!scoped) catalog.Prepare();
-        while (!scoped && !catalog.Complete) { yield return "Reading Content Center categories…"; catalog.ScanSlice(); }
-        if (!scoped && (catalog.Error != null || catalog.Skipped != 0)) throw new InvalidOperationException("Library index incomplete");
         var possible = new List<CatalogRow>();
-        var paths = scoped ? new[] { chosen!.Category } :
-            catalog.Categories.Select(c => c.Category).Distinct().Where(p => FinishPolicy.Category(p, target.Kind));
-        foreach (string path in paths)
+        var families = new List<CatalogFamily>();
+        var standard = target.Standard;
+        if (scoped) families.Add(chosen!);
+        else
         {
-            yield return "Checking " + path;
-            foreach (var family in scoped ? new[] { chosen! } : catalog.Load(path))
+            foreach (var progress in catalog.FindFittings(target.Kind, families)) yield return progress;
+            if (standard.Organization.Length > 0)
+                families.RemoveAll(f => !FinishPolicy.Relevant(standard.Organization, f.Organization));
+        }
+        // Prefer the exact previous member only when category, standard and all ports agree.
+        if (!scoped && standard.Family.Length > 0 && standard.Row.Length > 0)
+        {
+            var same = families.SingleOrDefault(f => f.Family.InternalName == standard.Family);
+            if (same != null && !same.Family.IsCustom)
             {
-                // Custom rows need explicit approval and input values through Finish parts.
-                if (family.Family.IsCustom) continue;
-                yield return family.Name;
-                var cols = family.Family.TableColumns.Cast<ContentTableColumn>()
-                    .Where(c => c.DataType != ValueTypeEnum.kBooleanType)
-                    .Select(c => (Key: c.InternalName, Units: Convert.ToString(c.Units)?.Trim().ToLowerInvariant() ?? "")).ToArray();
-                int i = 0;
-                foreach (ContentTableRow row in family.Family.TableRows)
+                yield return "Checking previous " + same.Name;
+                var row = same.Family.TableRows.Cast<ContentTableRow>()
+                    .FirstOrDefault(r => r.InternalName == standard.Row && !r.IsSuppressed);
+                if (row != null)
                 {
-                    if (++i % 16 == 0) yield return family.Name;
-                    if (row.IsSuppressed || !Candidate(row, cols, target.Ports)) continue;
-                    possible.Add(new CatalogRow(row, family.Name));
-                    if (possible.Count > 12) throw new InvalidOperationException("Multiple specifications. Use Finish parts");
+                    var member = catalog.Inspect(new CatalogRow(row, same.Name));
+                    if (Fit.Find(member.Ports, target.Ports) != null) { accept(member); yield break; }
                 }
             }
         }
-        if (!scoped && catalog.Skipped != 0) throw new InvalidOperationException("Library index incomplete");
+        foreach (var family in families)
+        {
+            // Custom rows need explicit approval and input values through Finish parts.
+            if (family.Family.IsCustom) continue;
+            yield return family.Name;
+            var cols = family.Family.TableColumns.Cast<ContentTableColumn>()
+                .Where(c => c.DataType != ValueTypeEnum.kBooleanType)
+                .Select(c => (Key: c.InternalName, Units: Convert.ToString(c.Units)?.Trim().ToLowerInvariant() ?? "")).ToArray();
+            int i = 0;
+            foreach (ContentTableRow row in family.Family.TableRows)
+            {
+                if (++i % 16 == 0) yield return family.Name;
+                if (row.IsSuppressed || !Candidate(row, cols, target.Ports)) continue;
+                possible.Add(new CatalogRow(row, family.Name));
+                if (possible.Count > 12) throw new InvalidOperationException("Multiple specifications. Use Finish parts");
+            }
+        }
         foreach (var row in possible)
         {
             yield return "Inspecting " + row;

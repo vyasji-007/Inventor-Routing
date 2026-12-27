@@ -22,6 +22,9 @@ internal static class FinishTests
         var tee = new[] { start, Port(z * 10, z), Port(new XYZ(5, 0, 5), x) };
         var flange = new[] { start, Port(z * 2, z, 8, 3.72) };
         var eccentric = new[] { start, Port(new XYZ(1.055, 0, 10), z, 2.13, 1.73) };
+        Require(FinishPolicy.Relevant("DIN", " din ") && FinishPolicy.Relevant("", "ISO") &&
+            !FinishPolicy.Relevant("DIN", "ISO") && !FinishPolicy.Relevant("DIN", "ASME") &&
+            !FinishPolicy.Relevant("DIN", ""), "Organization filtering failed");
         int cases = 0;
         foreach (var fitting in new[] { elbow, reducer, tee, flange, eccentric })
             for (int i = 0; i < 36; i++)

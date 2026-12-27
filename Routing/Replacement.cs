@@ -8,9 +8,11 @@ namespace Routing;
 internal sealed class Replacement
 {
     internal readonly string Name, Kind, Path;
+    internal readonly (string Organization, string Family, string Row) Standard;
     internal readonly CatalogPort[] Ports;
-    internal Replacement(ComponentOccurrence item, string kind)
+    internal Replacement(ComponentOccurrence item, string kind, (string Organization, string Family, string Row) standard)
     {
+        Standard = standard;
         Name = item.Name; Kind = kind;
         Path = ((Document)item.Definition.Document).FullFileName;
         Ports = Measure(item);
@@ -101,7 +103,9 @@ internal sealed class Replacement
             foreach (var n in neighbors)
             {
                 var m = n.Item.Transformation;
-                for (int i = 1; i <= 3; i++) for (int j = 1; j <= 4; j++)
+                // Generated Straights run along local Z. Roll does not change either end.
+                int firstColumn = RouteInfo.Read(n.Item, "Kind") == "Straight" ? 3 : 1;
+                for (int i = 1; i <= 3; i++) for (int j = firstColumn; j <= 4; j++)
                     if (Math.Abs(m.Cell[i, j] - n.Pose.Cell[i, j]) > 1e-5) throw new InvalidOperationException("Neighbor moved.");
             }
             checkFrame();

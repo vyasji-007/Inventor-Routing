@@ -155,7 +155,7 @@ internal static class CatalogTests
         if(!System.IO.Directory.EnumerateFileSystemEntries(folder).Any()) System.IO.Directory.Delete(folder);
     }
 
-    internal static void Panel(Application app,AssemblyDocument doc)
+    internal static void Panel(Application app,AssemblyDocument doc,bool finishOnly=false)
     {
         var catalog=new ContentCatalog(app);
         var folder=System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Routing-"+Guid.NewGuid().ToString("N"))).FullName;
@@ -202,6 +202,39 @@ internal static class CatalogTests
         doc.SelectSet.Select(edge);
         app.CommandManager.ControlDefinitions["Routing.Start"].Execute();
         var panel=Find(frame,"Routing — Start point");
+        if(finishOnly)
+        {
+            Click(panel,"Confirm direction");
+            void Straight(string length)
+            {
+                Click(panel,"Straight");
+                Type(panel,"Straight length (mm)",length);
+                Click(panel,"Create Straight");
+                Find(panel,"Finish");
+            }
+            Straight("125");
+            Click(panel,"Elbow");
+            double radius=10*(seed.Ports[0].Center-seed.Ports[1].Center).Length/Math.Sqrt(2);
+            Type(panel,"Centerline radius (mm)",radius.ToString("0.#######",System.Globalization.CultureInfo.InvariantCulture));
+            Click(panel,"Create elbow");
+            Find(panel,"Finish");
+            Straight("210");
+            Click(panel,"Finish");
+            Program.WaitForFinish(panel,app);
+            doc.Save();
+            doc.Close(true);
+            var saved=(AssemblyDocument)app.Documents.Open(parentFile,true);
+            var route=(AssemblyComponentDefinition)saved.ComponentDefinition.Occurrences[2].Definition;
+            Check(saved.Update2(false) && route.Constraints.Count==3 &&
+                route.Constraints.Cast<AssemblyConstraint>().All(c=>c.HealthStatus==HealthStatusEnum.kUpToDateHealth),"Unhealthy route");
+            var parts=route.Occurrences.Cast<ComponentOccurrence>().ToArray();
+            Check(parts.Length==3 && parts.Count(o=>RouteInfo.Read(o,"Kind")=="Straight")==2 &&
+                parts.Count(o=>RouteInfo.Read(o,"Family")==seed.FamilyId && RouteInfo.Read(o,"Row")==seed.RowId)==1,
+                "Expected the original DIN member between both Straights");
+            saved.Close(true);
+            Console.WriteLine("PASS automatic DIN selection, Straight roll, Finish command release and reopen.");
+            return;
+        }
         void Enlarge(AutomationElement window)
         {
             var bounds=window.Current.BoundingRectangle;

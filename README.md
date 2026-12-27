@@ -16,9 +16,9 @@ Use **Finish parts…** at the first component or a free end to narrow the searc
 
 - Choose a fitting type, then **Content Center**. Select **Use family** to search a standard family, or select a specific size using **Show sizes** and **Check ports**. Custom families require an explicit row and values.
 - **Company IPTs…** accepts one or more trusted local parts, including files retrieved through Vault. Specific parts replace a family choice for that type and vice versa. Choose **Apply** to retain the list for this run.
-- Without a selection, Routing searches matching English category names in the active project. Use an explicit family or part for localized or company-specific category names. The automatic table filter looks for OD values in numeric data and limits generation to 12 candidate rows per size and type. If the search is too broad, select an approved family or a specific part. Content Center retrieval can create files in its configured cache.
+- Without a selection, Routing searches matching English categories in the active project. When the starting part or a later Content Center member supplies a Standards Organization, automatic lookup checks only families of that organization, even after a Straight. A previous member of the same type takes priority if its ports fit. With no known organization, all standards in the relevant category remain eligible. Explicit selections override this filter. Use an explicit family or part for localized or company-specific category names. The automatic table filter looks for OD values in numeric data and limits generation to 12 candidate rows per size and type. If the search is too broad, select an approved family or a specific part. Content Center retrieval can create files in its configured cache.
 
-Finish saves the route before trying replacements. It checks the outside diameters, positions, directions and number of circular ports. ID and wall thickness may differ. A match must preserve the route without resizing adjacent parts. A missing, ambiguous or unsolved match leaves the fabricated fitting in place with a warning. Review the specification, material, end preparation and clearance before use. Original IPT files remain on disk. Save the main assembly separately.
+Finish saves the route before trying replacements. It checks the outside diameters, positions, directions and number of circular ports. ID and wall thickness may differ. A match must preserve the route without resizing adjacent parts. A generated Straight may roll around its own axis while its origin and axial direction stay fixed. A missing, ambiguous or unsolved match leaves the fabricated fitting in place with a warning. Review the specification, material, end preparation and clearance before use. Original IPT files remain on disk. Save the main assembly separately.
 
 **Cancel**, Esc and closing the routing panel discard the pending preview and keep placed components. Only **Finish** starts library replacement. Cancel during matching stops at the next safe point between operations. Already committed replacements remain. A running Inventor API call must return first.
 
@@ -54,7 +54,7 @@ Open **fx** from the routing panel or press F2 in a dimension field. Select a nu
 
 ## Compatibility and security
 
-Routing 1.4 uses the Inventor 2026 API and targets .NET 8 on Windows x64. [Autodesk expects .NET 8 add-ins to remain compatible with Inventor 2027](https://blog.autodesk.io/net-compatibility-for-autodesk-inventor-2027-add-ins-what-developers-need-to-know/). No Inventor runtime tests were performed for 1.4. Validate each target host, project and library before production use.
+Routing 1.4 uses the Inventor 2026 API and targets .NET 8 on Windows x64. [Autodesk expects .NET 8 add-ins to remain compatible with Inventor 2027](https://blog.autodesk.io/net-compatibility-for-autodesk-inventor-2027-add-ins-what-developers-need-to-know/). Automatic DIN elbow replacement and command release were tested in Inventor 2026. Inventor 2027 remains untested. Validate each target host, project and library before production use.
 
 The package is unsigned. Verify the ZIP against the [SHA-256 checksum](Release/Routing%201.4.zip.sha256) published with this revision. Use trusted CAD files, templates and libraries. Existing files can contain rules or external references that Inventor processes. The add-in does not change Inventor security settings. Do not place untrusted DLLs in the add-in folder.
 
@@ -75,6 +75,7 @@ Run `Routing/Tests/bin/Release/net48/Tests.exe --offline` and `dotnet run --proj
 .\Routing\Tests\bin\Release\net48\Tests.exe --catalog
 .\Routing\Tests\bin\Release\net48\Tests.exe --custom
 .\Routing\Tests\bin\Release\net48\Tests.exe --catalog-ui
+.\Routing\Tests\bin\Release\net48\Tests.exe --finish-ui
 .\Routing\Tests\bin\Release\net48\Tests.exe
 .\Routing\Tests\bin\Release\net48\Tests.exe --startup
 .\Routing\Tests\bin\Release\net48\Tests.exe --ui

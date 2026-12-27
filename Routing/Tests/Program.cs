@@ -15,6 +15,19 @@ internal static class Program
     }
     static bool Near(double a,double b) => Math.Abs(a-b)<1e-6;
 
+    internal static void WaitForFinish(AutomationElement panel,Application app)
+    {
+        for(int i=0;i<600;i++)
+        {
+            bool closed;
+            try { closed=panel.Current.NativeWindowHandle==0; }
+            catch(ElementNotAvailableException) { closed=true; }
+            if(closed && app.CommandManager.ActiveCommand!="Routing.Start") return;
+            Thread.Sleep(200);
+        }
+        throw new TimeoutException("Routing did not release the command after Finish.");
+    }
+
     [STAThread] static int Main(string[] args)
     {
         if(args.Contains("--offline"))
@@ -97,11 +110,12 @@ internal static class Program
             app.SilentOperation=true;
             bool checkStartup=args.Contains("--startup");
             bool reducers=args.Contains("--reducers");
-            bool ui=args.Contains("--ui") || checkStartup || reducers || args.Contains("--catalog-ui");
+            bool ui=args.Contains("--ui") || checkStartup || reducers || args.Contains("--catalog-ui") || args.Contains("--finish-ui");
             if(checkStartup) app.SilentOperation=false;
             if (ui) app.Visible=true;
             var doc=(AssemblyDocument)app.Documents.Add(DocumentTypeEnum.kAssemblyDocumentObject,
                 app.FileManager.GetTemplateFile(DocumentTypeEnum.kAssemblyDocumentObject),ui);
+            if(args.Contains("--finish-ui")) { CatalogTests.Panel(app,doc,true); return 0; }
             if(args.Contains("--catalog-ui")) { CatalogTests.Panel(app,doc); return 0; }
             if(args.Contains("--custom")) { CatalogTests.Custom(app,doc); return 0; }
             if(args.Contains("--catalog")) { CatalogTests.Run(app,doc); return 0; }
@@ -276,11 +290,12 @@ internal static class Program
                     if(button==null)throw new Exception("Missing "+caption+" in "+Text());
                     ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
                     Thread.Sleep(500);
+                    if(caption=="Finish") WaitForFinish(dialog,app);
                 }
                 string routeName=reducers ? "Reducer route" : "Route-001";
                 if(reducers)
                 {
-                    var nameBox=dialog.FindFirst(TreeScope.Children,new PropertyCondition(AutomationElement.NameProperty,"Route name"));
+                    var nameBox=dialog.FindFirst(TreeScope.Children,new AndCondition(new PropertyCondition(AutomationElement.NameProperty,"Route name"),new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit)));
                     ((ValuePattern)nameBox.GetCurrentPattern(ValuePattern.Pattern)).SetValue(routeName);
                 }
                 AssemblyComponentDefinition Route(AssemblyDocument parent)

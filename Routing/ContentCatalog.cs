@@ -237,6 +237,44 @@ internal sealed class ContentCatalog : IDisposable
         }
     }
 
+    // A cold Finish only needs matching categories. Leave full library discovery to the browser.
+    private readonly Dictionary<string, CatalogFamily[]> fittingFamilies = new();
+    internal IEnumerable<string> FindFittings(string kind, List<CatalogFamily> result)
+    {
+        Prepare();
+        if (Complete && Error == null && Skipped == 0)
+        {
+            foreach (var path in Categories.Select(c => c.Category).Distinct().Where(p => FinishPolicy.Category(p, kind)))
+            {
+                yield return "Checking " + path;
+                result.AddRange(Load(path));
+            }
+            if (Skipped != 0) throw new InvalidOperationException("Library index incomplete");
+            yield break;
+        }
+        if (!fittingFamilies.TryGetValue(kind, out var found))
+        {
+            var matches = new List<CatalogFamily>();
+            var pending = new Stack<ContentTreeViewNode>();
+            pending.Push(app.ContentCenter.TreeViewTopNode);
+            while (pending.Count > 0)
+            {
+                var node = pending.Pop();
+                yield return "Finding " + kind + " categories…";
+                foreach (ContentTreeViewNode child in node.ChildNodes) pending.Push(child);
+                if (!FinishPolicy.Category(node.DisplayName, kind)) continue;
+                string path = node.FullTreeViewPath;
+                foreach (ContentFamily family in node.Families)
+                {
+                    matches.Add(new CatalogFamily(family, path));
+                    yield return "Checking " + path;
+                }
+            }
+            fittingFamilies[kind] = found = matches.ToArray();
+        }
+        result.AddRange(found);
+    }
+
     internal CatalogFamily[] Load(string path)
     {
         int index=recent.FindIndex(c=>c.path==path);
@@ -272,6 +310,7 @@ internal sealed class ContentCatalog : IDisposable
         scan?.Dispose();
         scan=null;
         recent.Clear();
+        fittingFamilies.Clear();
     }
 
     internal CatalogMember Inspect(CatalogRow choice,string? destination=null,MemberInput[]? inputs=null)

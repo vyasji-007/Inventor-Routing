@@ -213,6 +213,11 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         {
             creating=false;
             Finish(false);
+            Disconnect(() =>
+            {
+                if (app.CommandManager.ActiveCommand == "Routing.Start")
+                    app.CommandManager.StopActiveCommand();
+            });
         }
         if(failed)Forms.MessageBox.Show(this,notice,"Routing",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Warning);
         else if(notice.Length>0)Disconnect(()=>FinishDialog.Warn(this,notice));
