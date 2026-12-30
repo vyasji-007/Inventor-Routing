@@ -1,8 +1,14 @@
-# Routing 2.0
+# Routing 2.1
 
 C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange and Gasket. Content Center is optional.
 
-[Installation ZIP](Release/Routing%202.0.zip) · [SHA-256](Release/Routing%202.0.zip.sha256) · [Instructions and limitations](InventorRouting/README.md)
+[Installation ZIP](Release/Routing%202.1.zip) · [SHA-256](Release/Routing%202.1.zip.sha256) · [Instructions and limitations](InventorRouting/README.md)
+
+## New in 2.1
+
+- **Continue Route** adds parts to a finished route from a free end or a free Tee branch, in the same route assembly.
+- **Insert Inline** works after any routed part: between two parts, at an open end, at the route start, or at a distance along a pipe.
+- **Reroute From** also works on routes that branch at a Tee.
 
 ## New in 2.0
 
@@ -15,6 +21,7 @@ C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe
 
 ## Earlier releases
 
+- [Routing 2.0](Release/Routing%202.0.zip) · [Source](https://github.com/vyasji-007/Inventor-Routing/tree/7b5ebd6)
 - [Routing 1.5.1](Release/Routing%201.5.1.zip) · [Source](https://github.com/vyasji-007/Inventor-Routing/tree/6a02d3478c71c8074febd8bfef7c06b0feff0420)
 - [Routing 1.5](Release/Routing%201.5.zip)
 
@@ -29,7 +36,7 @@ C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe
 
 ## Compatibility and security
 
-Routing 2.0 uses the Inventor 2026 API and targets .NET 8 on Windows x64. Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Flange, Gasket and the Content Center option were checked offline only. Inventor 2027 is untested.
+Routing 2.1 uses the Inventor 2026 API and targets .NET 8 on Windows x64. Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Continue Route, the new Insert Inline positions, branched Reroute From, Flange, Gasket and the Content Center option were checked offline only. Inventor 2027 is untested.
 
 The package is unsigned. Verify the ZIP against the SHA-256 file. The add-in has no network code. Use trusted CAD files, templates and libraries, and do not place untrusted DLLs in the add-in folder.
 
