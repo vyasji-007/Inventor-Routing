@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <NoWarn>CA1416</NoWarn>
+    <InventorYear Condition="'$(InventorYear)' == ''">2026</InventorYear>
+    <InventorBin Condition="'$(InventorBin)' == ''">$(ProgramW6432)\Autodesk\Inventor $(InventorYear)\Bin</InventorBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="sample.json" CopyToOutputDirectory="Always"/>
+    <Compile Include="../InventorRouting/*.cs"/>
+    <EmbeddedResource Include="../InventorRouting/Dimensions.csv" LogicalName="Dimensions.csv"/>
+    <Reference Include="stdole" HintPath="$(InventorBin)/stdole.dll" Private="true"/>
+    <Reference Include="Autodesk.Inventor.Interop" HintPath="$(InventorBin)/Autodesk.Inventor.Interop.dll" EmbedInteropTypes="false" Private="true"/>
+  </ItemGroup>
+</Project>

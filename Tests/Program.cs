@@ -1,0 +1,230 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows.Forms;
+using Inventor;
+using Routing;
+using Column = Routing.Column;
+using Columns = Routing.Columns;
+using File = System.IO.File;
+
+public class Fake : DispatchProxy
+{
+    internal Dictionary<string, Func<object?>> Values = new();
+    internal static readonly List<string> Calls = new();
+    internal string Name = "";
+    internal Func<object, object>? Items;
+    internal static T Make<T>(string name, params (string Member, Func<object?> Value)[] members) where T : class
+    {
+        object proxy = Create<T, Fake>();
+        ((Fake)proxy).Name = name;
+        foreach (var m in members) ((Fake)proxy).Values["get_" + m.Member] = m.Value;
+        return (T)proxy;
+    }
+    internal static T List<T>(IEnumerable items) where T : class
+    {
+        object proxy = Create<T, Fake>();
+        ((Fake)proxy).Values["GetEnumerator"] = items.GetEnumerator;
+        return (T)proxy;
+    }
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        Calls.Add(Name + "." + method!.Name);
+        if (method.Name == "get_Item" && Items != null) return Items(args![0]!);
+        return Values.TryGetValue(method.Name, out var value) ? value() : throw new Exception("Unexpected call: " + Name + "." + method.Name);
+    }
+}
+
+internal static class Program
+{
+    private sealed record Sample(string Type, string Variant, string Standard, double?[][] Rows);
+    private static void Check(bool ok, string text) { if (!ok) throw new Exception(text); }
+    private static void Same<T>(T want, T got, string text) => Check(Equals(want, got), $"{text}: expected {want}, got {got}");
+
+    // Rows are text, the way Content Center returns them.
+    private static ContentFamily Family(string name, string organization, string standard, (string Key, string Heading, string Units)[] columns, string[][] rows,
+        string library = "Sample", string revision = "1")
+    {
+        var cols = columns.Select(c => Fake.Make<ContentTableColumn>(name, ("InternalName", () => c.Key), ("DisplayHeading", () => c.Heading), ("Units", () => c.Units))).ToArray();
+        var lines = rows.Select((r, i) =>
+        {
+            var row = Fake.Make<ContentTableRow>(name, ("IsSuppressed", () => false), ("ContentIdentifier", () => name + "#" + i));
+            ((Fake)(object)row).Items = key => Fake.Make<ContentTableCell>(name, ("Value", () => r[Array.FindIndex(columns, c => c.Key == (string)key)]));
+            return row;
+        }).ToArray();
+        return Fake.Make<ContentFamily>(name, ("DisplayName", () => name), ("StandardOrganization", () => organization), ("Standard", () => standard), ("LibraryName", () => library),
+            ("ContentIdentifier", () => "id " + name), ("Description", () => ""), ("RevisionId", () => revision), ("IsCustom", () => false),
+            ("TableColumns", () => Fake.List<ContentTableColumns>(cols)), ("TableRows", () => Fake.List<ContentTableRows>(lines)));
+    }
+    private static ContentTreeViewNode Node(string name, string path, ContentFamily[] families, params ContentTreeViewNode[] children) =>
+        Fake.Make<ContentTreeViewNode>(name, ("DisplayName", () => name), ("InternalName", () => name), ("FullTreeViewPath", () => path),
+            ("ChildNodes", () => Fake.List<ContentTreeViewNodesEnumerator>(children)), ("Families", () => Fake.List<ContentFamiliesEnumerator>(families)));
+    private static Inventor.Application App(ContentTreeViewNode top) =>
+        Fake.Make<Inventor.Application>("App", ("ContentCenter", () => Fake.Make<ContentCenter>("Center", ("TreeViewTopNode", () => top))));
+    private static void Run(Library library, Inventor.Application app) { foreach (var _ in library.Update(app)) { } }
+
+    private static readonly (string Key, string Heading, string Units)[][] Styles =
+    {
+        new[] { ("DN", "DN", ""), ("DN2", "DN 2", ""), ("OD", "Outside Diameter", "mm"), ("OD2", "Outside Diameter 2", "mm"), ("T", "Wall Thickness", "mm"), ("L", "Length", "mm"), ("D", "Flange Diameter", "mm") },
+        new[] { ("NW1", "Nennweite 1", ""), ("NW2", "Nennweite 2", ""), ("DA1", "d1", "mm"), ("DA2", "d2", "mm"), ("S", "s", "mm"), ("A", "a", "mm"), ("D9", "D", "mm") },
+        new[] { ("C1", "Nominal Diameter", ""), ("C2", "Branch Nominal Diameter", ""), ("C3", "A", "cm"), ("C4", "B", "cm"), ("C5", "Wanddicke", "cm"), ("C6", "C", "cm"), ("C7", "E", "cm") }
+    };
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Routing test " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            RulesTest();
+            SampleTest(root);
+            ScanTest(root + " b", args.FirstOrDefault());
+            RouteTest.Run(System.IO.Path.GetDirectoryName(args.FirstOrDefault() ?? "") ?? "");
+            return 0;
+        }
+        catch (Exception ex) { Console.WriteLine("FAIL " + ex); return 1; }
+        finally { foreach (var f in new[] { root, root + " b" }) if (Directory.Exists(f)) Directory.Delete(f, true); }
+    }
+
+    private static void RulesTest()
+    {
+        foreach (var (org, std, name, folder, want) in new[]
+        {
+            ("DIN", "DIN EN 1092-1", "Plate Flange", "", "EN 1092"), ("", "", "Bogen 90° DIN11865-A", "", "DIN 11865"), ("EN", "10253-2", "Elbow", "", "EN 10253"),
+            ("DIN", "EN10374", "T", "", "EN 10374"), ("ISO", "ISO 2852", "Seal", "", "ISO 2852"), ("DIN", "DIN 2852", "Union", "", null), ("JB", "JB/T 1092-1991", "O-ring", "", null),
+            ("DIN", "DIN 2605", "Elbow", "EN 10253", null), ("", "", "Bogen 90 kurz", "Rohr:EN 10253-4:Bogen", "EN 10253"), ("ANSI", "ASME B16.9", "Elbow", "", null),
+            ("DIN", "DIN 110253", "Elbow", "", null), ("DIN", "DIN EN 10357", "Tube", "DIN 11865", null), ("DIN", "DIN 32676-A", "Klemmstutzen", "", "DIN 32676"), ("", "DIN EN 1514-1", "x", "", "EN 1514")
+        }) Same(want, Rules.Standard(org, std, name, folder), std + " " + name);
+        foreach (var (std, name, folder, want) in new[]
+        {
+            ("DIN 11865", "Reduzier-T-Stück", "", "Tee"), ("EN 10253", "Reducing Tee", "Tees", "Tee"), ("EN 10253", "Concentric", "Tube & Pipe:Fittings:Reducers", "Reducer"),
+            ("EN 10253", "Rohrbogen 90°", "", "Elbow"), ("EN 10253", "Cap", "Fittings", null), ("DIN 11864", "Flansch mit Nut für O-Ring", "", "Flange"), ("DIN 11864", "Dichtung für Flansch", "", "Gasket"),
+            ("DIN 11864", "Flanschdichtung", "", "Gasket"), ("EN 1514", "Form IBC", "", "Gasket"), ("EN 1092", "Type 11 PN16", "", "Flange"), ("DIN 11853", "BF-A", "", ""), ("DIN 11865", "WB", "Aseptik", ""),
+            ("DIN 32676", "Clamp ferrule long", "", "Flange"), ("DIN 11851", "Nutmutter", "", null), ("DIN 11864", "Elbow with flange", "", null), ("DIN 11865", "Reduzierstück konzentrisch", "", "Reducer")
+        }) Same(want, Rules.Type(std, name, folder), std + " " + name);
+        foreach (var (std, type, name, want) in new[]
+        {
+            ("EN 1092", "Flange", "Hubbed Threaded Flange Type 13", true), ("EN 1092", "Flange", "Hubbed Socket Welding Flange Type 14", true), ("DIN 11851", "Flange", "Gewindestutzen", false),
+            ("EN 1092", "Flange", "DIN EN 1092-3 Copper alloy", true), ("EN 10253", "Elbow", "Forged elbow", true), ("EN 10253", "Elbow", "Flanged Elbow", true), ("EN 10253", "Tee", "Tee", false), ("EN 1092", "Flange", "Unthreaded", false)
+        }) Same(want, Rules.Unwanted(std, type, name), name);
+        foreach (var (text, want) in new[] { ("5", false), ("STD", false), ("40S", false), ("SCH 80", true), ("80S", true), ("XXS", true), ("160", true), ("60", true), ("30", false) }) Same(want, Rules.HeavySchedule(text), text);
+        Console.WriteLine("PASS only the listed standards, types and schedules are accepted, in English and German names.");
+    }
+
+    // Every size in the user's sheet, under three different column naming styles.
+    private static void SampleTest(string root)
+    {
+        var samples = JsonSerializer.Deserialize<Sample[]>(File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "sample.json")))!;
+        int families = 0, sizes = 0;
+        var weak = new List<string>();
+        for (int s = 0; s < Styles.Length; s++)
+        {
+            double scale = s == 2 ? .1 : 1;
+            string Text(double? v, bool length) => v is not double d ? "" : (length ? Math.Round(d * scale, 5) : d).ToString(CultureInfo.InvariantCulture);
+            var all = samples.Select(x => (x, Family: Family($"{x.Type} {x.Variant} {x.Standard}", "DIN", x.Standard, Styles[s],
+                x.Rows.Select(r => r.Select((v, i) => Text(v, i > 1)).ToArray()).ToArray()))).ToArray();
+            var library = new Library(root + s);
+            try
+            {
+                Run(library, App(Node("Top", "", all.Select(a => a.Family).ToArray())));
+                Same(samples.Length, library.Families.Count, "Families saved in style " + s);
+                foreach (var (x, f) in all)
+                {
+                    var saved = library.Families.Single(e => e.Name == f.DisplayName);
+                    Same(x.Type, saved.Type, saved.Name);
+                    if (!saved.Ready) { weak.Add($"style {s}: {saved.Name} {saved.Map}"); continue; }
+                    families++;
+                    foreach (var (size, r) in Columns.Read(library.Table(saved), saved.Map, saved.Type).Zip(x.Rows))
+                    {
+                        string where = $"style {s} {saved.Name} DN {r[0]} {saved.Map}";
+                        Same((int?)r[0], size.DN, where);
+                        if (x.Type != "Gasket") Same(r[2], size.OD, where);
+                        if (x.Type == "Reducer" || (x.Type == "Tee" && r[3] != r[2])) { Same(r[3], size.OD2, where); Same((int?)r[1], size.DN2, where); }
+                        if (r[4] != null && size.Wall != null) Same(r[4], size.Wall, where);
+                        sizes++;
+                    }
+                }
+            }
+            finally { if (Directory.Exists(root + s)) Directory.Delete(root + s, true); }
+        }
+        foreach (var w in weak) Console.WriteLine("  to check by hand: " + w);
+        Console.WriteLine($"PASS {families} sample families and {sizes} sizes read correctly. {weak.Count} ask the user for columns.");
+    }
+
+    private static void ScanTest(string root, string? picture)
+    {
+        var columns = Styles[0];
+        string[][] elbows = { new[] { "50", "", "60.3", "", "2", "76", "" }, new[] { "65", "", "76.1", "", "2", "95", "" } };
+        (string, string, string)[] odd = { ("X1", "Baugröße", ""), ("X2", "Maß 1", "mm"), ("X3", "Maß 2", "mm") };
+        (string, string, string)[] pipe = { ("DN", "DN", ""), ("OD", "OD", "mm"), ("SCH", "Schedule", ""), ("MAT", "Material", "") };
+        ContentFamily[] Elbows(string revision) => new[] { Family("Bogen 90° EN 10253-4", "DIN", "DIN EN 10253-4", columns, elbows, revision: revision),
+            Family("WB lang", "DIN", "DIN 11865", odd, new[] { new[] { "A", "53", "70" }, new[] { "B", "70", "80" } }), Family("DIN 2605 Elbow", "DIN", "DIN 2605", columns, elbows),
+            Family("Elbow with schedules", "EN", "EN 10253-2", pipe, new[] { new[] { "50", "60.3", "10", "Steel" }, new[] { "50", "60.3", "80", "Steel" }, new[] { "65", "73", "STD", "Steel" }, new[] { "65", "73", "STD", "Copper" } }),
+            Family("Parker EN 10253 elbow", "EN", "EN 10253", columns, elbows, "Inventor Parker") };
+        ContentTreeViewNode Tree(string revision) => Node("Top", "", Array.Empty<ContentFamily>(),
+            Node("Tube & Pipe", "Tube & Pipe", Array.Empty<ContentFamily>(), Node("Bogen", "Tube & Pipe:Bogen", Elbows(revision))),
+            Node("Flanges", "Flanges", new[] { Family("DIN EN 1092-1 Welding Neck Flange Type 11", "DIN", "DIN EN 1092-1", columns, elbows), Family("Hubbed Threaded Flange Type 13", "DIN", "DIN EN 1092-2", columns, elbows) }),
+            Node("Fasteners", "Fasteners", new[] { Family("Bolt EN 1092", "EN", "EN 1092", columns, elbows) }));
+        var library = new Library(root);
+        Fake.Calls.Clear();
+        Run(library, App(Tree("1")));
+        Same("Bogen 90° EN 10253-4|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
+        foreach (var name in new[] { "DIN 2605 Elbow", "Hubbed Threaded Flange Type 13", "Parker EN 10253 elbow" }) Check(!Fake.Calls.Contains(name + ".get_TableRows"), "Opened " + name);
+        Check(!Fake.Calls.Any(c => c.StartsWith("Bolt") || c == "Fasteners.get_Families"), "Opened Fasteners");
+        Same(2, library.Families.Single(f => f.Name == "Elbow with schedules").Sizes, "Schedules and materials");
+        Same("Elbow", library.Families.Single(f => f.Name == "WB lang").Type, "Type from folder");
+        Console.WriteLine("PASS other standards, threaded parts and Fasteners are skipped before their size tables are opened.");
+
+        // A correction survives a second update, and unchanged families are not read again.
+        var odd1 = library.Families.Single(f => f.Name == "WB lang");
+        library.Correct(odd1, "Elbow", new ColumnMap(OD: "X3"));
+        library = new Library(root);
+        Fake.Calls.Clear();
+        Run(library, App(Tree("2")));
+        Same("X3", library.Families.Single(f => f.Name == "WB lang").Map.OD, "Correction");
+        Check(!Fake.Calls.Contains("WB lang.get_TableRows") && Fake.Calls.Contains("Bogen 90° EN 10253-4.get_TableRows"), "Reuse");
+        Same(4, Directory.GetFiles(System.IO.Path.Combine(root, "Tables")).Length, "Old tables removed");
+        // Stopping, or a Content Center without the standards, keeps the saved library.
+        using (var half = library.Update(App(Tree("3"))).GetEnumerator()) for (int i = 0; i < 8; i++) half.MoveNext();
+        try { Run(library, App(Node("Top", "", Array.Empty<ContentFamily>()))); Check(false, "Empty library accepted"); } catch (InvalidOperationException) { }
+        library = new Library(root);
+        Same(4, library.Families.Count, "Library kept");
+        foreach (var f in library.Families) library.Table(f);
+        Console.WriteLine("PASS corrections survive updates, unchanged families are not read again, and a stopped update keeps the old library.");
+
+        // The windows, with stand-in families.
+        using (var progress = new UpdateWindow(library.Update(App(Tree("4"))))) { Same(DialogResult.OK, progress.ShowDialog(), "Update window"); }
+        library.Correct(library.Families.Single(f => f.Name == "WB lang"), "Elbow", new ColumnMap());
+        using var window = new LibraryWindow(library, library.Report.ToString());
+        window.Show();
+        System.Windows.Forms.Application.DoEvents();
+        IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
+        var grids = Every(window).OfType<DataGridView>().ToArray();
+        var list = grids.Single(g => g.Columns.Contains("Family"));
+        var sizes = grids.Single(g => g != list);
+        list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(r => (string)r.Cells["Family"].Value == "WB lang").Cells[0];
+        System.Windows.Forms.Application.DoEvents();
+        Same("Choose columns", (string)list.CurrentRow!.Cells[0].Value, "Status");
+        var od = Every(window).OfType<System.Windows.Forms.ComboBox>().Single(b => b.AccessibleName == "Pipe OD");
+        od.SelectedItem = od.Items.OfType<Column>().Single(c => c.Key == "X2");
+        Same("53", (string)sizes.Rows[0].Cells[1].Value, "Preview");
+        Every(window).OfType<System.Windows.Forms.Button>().Single().PerformClick();
+        Same("Ready", (string)list.CurrentRow!.Cells[0].Value, "Saved correction");
+        list.CurrentCell = list.Rows[0].Cells[0];
+        System.Windows.Forms.Application.DoEvents();
+        if (picture != null)
+        {
+            window.Location = new System.Drawing.Point(0, 0);
+            for (int i = 0; i < 20; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+            using var image = new System.Drawing.Bitmap(window.Width, window.Height);
+            using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(0, 0, 0, 0, image.Size);
+            image.Save(picture);
+        }
+        Console.WriteLine("PASS the library window shows sizes and saves a column correction.");
+    }
+}

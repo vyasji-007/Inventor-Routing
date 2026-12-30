@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace Routing;
+
+// Shows what is saved and lets the user correct the type or columns of a family. It never reads Content Center.
+internal sealed class LibraryWindow : Form
+{
+    private const string All = "All", None = "(none)";
+    private readonly Library library;
+    private readonly ComboBox type = Box(), standard = Box(), editType = Box();
+    private readonly CheckBox attention = new() { Text = "Only families to check", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
+    private readonly DataGridView families = Grid(), sizes = Grid();
+    private readonly Label title = new() { AutoSize = true, UseMnemonic = false, Margin = new Padding(3, 6, 3, 6) };
+    private readonly (string Label, ComboBox Box)[] columns = new[] { "DN", "Second DN", "Pipe OD", "Second OD", "Wall", "Schedule" }.Select(n => (n, Box())).ToArray();
+    private readonly Button save = new() { Text = "Save correction", AutoSize = true, Enabled = false };
+    private readonly SplitContainer split = new() { Dock = DockStyle.Fill, FixedPanel = FixedPanel.None };
+    private readonly Label summary = new() { Dock = DockStyle.Bottom, AutoSize = false, Height = 78, Padding = new Padding(12, 8, 12, 4), UseMnemonic = false };
+    private readonly string notice;
+    private bool filling;
+    private Family? current;
+    private SizeTable? table;
+
+    private static ComboBox Box() => new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+    private static DataGridView Grid() => new()
+    {
+        Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false,
+        SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, BackgroundColor = SystemColors.Window, BorderStyle = BorderStyle.Fixed3D,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
+    };
+
+    internal LibraryWindow(Library library, string notice = "")
+    {
+        this.library = library;
+        Text = "Routing Library";
+        Font = SystemFonts.MessageBoxFont;
+        ClientSize = new System.Drawing.Size(1120, 640);
+        MinimumSize = new System.Drawing.Size(900, 480);
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = MinimizeBox = false;
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 2), WrapContents = true };
+        Label Caption(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(6, 7, 0, 3) };
+        top.Controls.AddRange(new Control[] { Caption("Type"), type, Caption("Standard"), standard, attention });
+        this.notice = notice;
+
+        families.Columns.Add("Status", "Status");
+        families.Columns.Add("Type", "Type");
+        families.Columns.Add("Standard", "Standard");
+        families.Columns.Add("Family", "Family");
+        families.Columns.Add("Sizes", "Sizes");
+        foreach (var (column, weight) in families.Columns.Cast<DataGridViewColumn>().Zip(new[] { 85, 55, 65, 190, 40 }, (c, w) => (c, w))) column.FillWeight = weight;
+        split.Panel1.Controls.Add(families);
+
+        var editor = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, Padding = new Padding(4) };
+        editor.Controls.Add(title, 0, 0);
+        editor.SetColumnSpan(title, 4);
+        int cell = 4;
+        foreach (var (label, box) in new[] { ("Type", editType) }.Concat(columns))
+        {
+            editor.Controls.Add(Caption(label), cell % 4, cell / 4);
+            editor.Controls.Add(box, cell % 4 + 1, cell / 4);
+            box.AccessibleName = label;
+            cell += 2;
+        }
+        editor.Controls.Add(save, 3, cell / 4);
+        foreach (string heading in new[] { "DN", "OD", "Second DN", "Second OD", "Wall", "Schedule" }) sizes.Columns.Add(heading, heading);
+        split.Panel2.Controls.Add(sizes);
+        split.Panel2.Controls.Add(editor);
+        Controls.Add(split);
+        Controls.Add(top);
+        Controls.Add(summary);
+
+        type.Items.Add(All);
+        type.Items.AddRange(Rules.Types);
+        standard.Items.Add(All);
+        standard.Items.AddRange(Rules.Standards.ToArray());
+        type.SelectedIndex = standard.SelectedIndex = 0;
+        type.SelectedIndexChanged += (_, _) => Fill();
+        standard.SelectedIndexChanged += (_, _) => Fill();
+        attention.CheckedChanged += (_, _) => Fill();
+        families.SelectionChanged += (_, _) => { if (!filling) Open(families.CurrentRow?.Tag as Family); };
+        editType.SelectedIndexChanged += (_, _) => Changed(true);
+        foreach (var (_, box) in columns) box.SelectedIndexChanged += (_, _) => Changed(false);
+        save.Click += (_, _) => SaveCorrection();
+        Load += (_, _) => { split.SplitterDistance = split.Width * 52 / 100; Fill(); };
+    }
+
+    private string Summary()
+    {
+        var missing = Rules.Standards.Where(s => library.Families.All(f => f.Standard != s)).ToArray();
+        int check = library.Families.Count(f => !f.Ready);
+        return $"{library.Families.Count:N0} families and {library.Families.Sum(f => f.Sizes):N0} sizes saved on this computer, {library.Updated:g}." +
+            (check > 0 ? $" {check:N0} to check." : "") +
+            (missing.Length > 0 ? "\nNot found in this Content Center: " + string.Join(", ", missing) + "." : "") + (notice.Length > 0 ? "\n" + notice : "");
+    }
+
+    private void Fill()
+    {
+        summary.Text = Summary();
+        string? keep = current?.Id;
+        filling = true;
+        families.Rows.Clear();
+        foreach (var f in library.Families.Where(f => (type.SelectedIndex == 0 || f.Type == (string)type.SelectedItem!) &&
+            (standard.SelectedIndex == 0 || f.Standard == (string)standard.SelectedItem!) && (!attention.Checked || !f.Ready)))
+        {
+            int i = families.Rows.Add(f.Status, f.Type, f.Standard, f.Name, f.Sizes);
+            families.Rows[i].Tag = f;
+            families.Rows[i].Cells[3].ToolTipText = f.Library + "\n" + f.Folder;
+            if (!f.Ready) families.Rows[i].DefaultCellStyle.BackColor = Color.LightGoldenrodYellow;
+        }
+        var row = families.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => ((Family)r.Tag!).Id == keep) ?? families.Rows.Cast<DataGridViewRow>().FirstOrDefault();
+        if (row != null) families.CurrentCell = row.Cells[0];
+        filling = false;
+        Open(row?.Tag as Family);
+    }
+
+    private void Open(Family? family)
+    {
+        current = family;
+        table = null;
+        filling = true;
+        try
+        {
+            title.Text = family?.Name ?? "No family in this list.";
+            editType.Items.Clear();
+            foreach (var (_, box) in columns) box.Items.Clear();
+            if (family == null) return;
+            try { table = library.Table(family); }
+            catch (Exception ex) { title.Text = ex.Message; return; }
+            editType.Items.AddRange(Rules.Allowed(family.Standard));
+            editType.SelectedItem = family.Type;
+            var map = family.Map;
+            foreach (var ((_, box), key) in columns.Zip(new[] { map.DN, map.DN2, map.OD, map.OD2, map.Wall, map.Schedule }, (c, k) => (c, k)))
+            {
+                box.Items.Add(None);
+                box.Items.AddRange(table.Columns);
+                box.SelectedItem = table.Columns.FirstOrDefault(c => c.Key == key) ?? (object)None;
+                box.DropDownWidth = 320;
+            }
+        }
+        finally
+        {
+            filling = false;
+            save.Enabled = false;
+            Preview();
+        }
+    }
+
+    private string Type => editType.SelectedItem as string ?? "";
+    private ColumnMap Map()
+    {
+        var keys = columns.Select(c => (c.Box.SelectedItem as Column)?.Key ?? "").ToArray();
+        return new ColumnMap(keys[0], keys[1], keys[2], keys[3], keys[4], keys[5]);
+    }
+
+    private void Changed(bool newType)
+    {
+        if (filling || table == null) return;
+        if (newType && !Columns.Complete(Map(), Type, current!.Name))
+        {
+            filling = true;
+            var map = Columns.Guess(table, Type);
+            foreach (var ((_, box), key) in columns.Zip(new[] { map.DN, map.DN2, map.OD, map.OD2, map.Wall, map.Schedule }, (c, k) => (c, k)))
+                box.SelectedItem = table.Columns.FirstOrDefault(c => c.Key == key) ?? (object)None;
+            filling = false;
+        }
+        save.Enabled = Type.Length > 0;
+        Preview();
+    }
+
+    private void Preview()
+    {
+        sizes.Rows.Clear();
+        if (table == null) return;
+        static string Text(double? v) => v?.ToString("0.###") ?? "";
+        foreach (var s in Columns.Read(table, Map(), Type).Take(2000))
+            sizes.Rows.Add(s.DN?.ToString() ?? "", Text(s.OD), s.DN2?.ToString() ?? "", Text(s.OD2), Text(s.Wall), s.Schedule);
+        bool two = Type is "Reducer" or "Tee";
+        sizes.Columns[2].Visible = sizes.Columns[3].Visible = two;
+    }
+
+    private void SaveCorrection()
+    {
+        if (current == null || Type.Length == 0) return;
+        try
+        {
+            current = library.Correct(current, Type, Map());
+            Fill();
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
+    }
+}
