@@ -39,25 +39,38 @@ internal sealed class RouteBuilder
         if (assembly.RequiresUpdate && !assembly.Update2(false))
             throw new InvalidOperationException("Update the assembly before routing.");
         port.CheckedEdge();
+        var part = MakeFile(segment,path);
+        bool placed = false;
+        try
+        {
+            var outlet = Place(assembly,segment,path,first);
+            placed = true;
+            return outlet;
+        }
+        finally { Release(part,placed); }
+    }
+
+    // An inserted occurrence holds the part open. Release only our invisible document.
+    internal static void Release(PartDocument part,bool placed)
+    {
+        if (placed) part.ReleaseReference();
+        else part.Close(true); // Never delete a path that another process could have replaced.
+    }
+
+    internal PartDocument MakeFile(Segment segment,string path)
+    {
+        CadPath.NewFile(path,".ipt");
         var template = app.FileManager.GetTemplateFile(DocumentTypeEnum.kPartDocumentObject,
             SystemOfMeasureEnum.kMetricSystemOfMeasure);
         var part = (PartDocument)app.Documents.Add(DocumentTypeEnum.kPartDocumentObject, template, false);
-        bool placed = false;
         try
         {
             BuildPart(part,segment);
             CadPath.NewFile(path,".ipt");
             part.SaveAs(path,false);
-            var outlet = Place(assembly,segment,path,first);
-            placed = true;
-            return outlet;
+            return part;
         }
-        finally
-        {
-            // An inserted occurrence holds the part open. Release only our invisible document.
-            if (placed) part.ReleaseReference();
-            else part.Close(true); // Never delete a path that another process could have replaced.
-        }
+        catch { part.Close(true); throw; }
     }
 
     private void BuildPart(PartDocument part,Segment segment)
@@ -316,7 +329,7 @@ internal sealed class RouteBuilder
         return matrix;
     }
 
-    private Connection Place(AssemblyDocument assembly,Segment segment,string path,bool first)
+    internal Connection Place(AssemblyDocument assembly,Segment segment,string path,bool first)
     {
         var port = segment.Inlet;
         var source = port.CheckedOuterEdge();
@@ -353,7 +366,7 @@ internal sealed class RouteBuilder
         }
     }
 
-    internal Connection PlaceCatalog(AssemblyDocument assembly,CatalogPlacement plan,bool first=false)
+    internal Connection PlaceCatalog(AssemblyDocument assembly,CatalogPlacement plan,bool first=false,_Document? scope=null)
     {
         if (!assembly.IsModifiable || (assembly.RequiresUpdate && !assembly.Update2(false)))
             throw new InvalidOperationException("Update the assembly and check edit access before routing.");
@@ -361,7 +374,7 @@ internal sealed class RouteBuilder
         plan.Member.VerifyFile();
         var source=port.CheckedOuterEdge();
         var def=assembly.ComponentDefinition;
-        var tx=app.TransactionManager.StartTransaction((_Document)assembly,"Place Content Center fitting");
+        var tx=app.TransactionManager.StartTransaction(scope ?? (_Document)assembly,"Place component");
         try
         {
             var part=def.Occurrences.Add(plan.Member.FileName,plan.Transform(tg));

@@ -41,6 +41,7 @@ internal sealed class RibbonIcons : AxHost
             else
             {
             var line=new[]{new Point(2,21),new Point(15,21),new Point(15,9),new Point(26,9)};
+            if(id=="Continue") line=new[]{new Point(2,9),new Point(26,9)};
             if(id=="Size" || id=="Inline" || id=="Edit") line=new[]{new Point(2,19),new Point(30,19)};
             g.DrawLines(pipe,line);
             g.DrawLines(light,line);
@@ -60,6 +61,11 @@ internal sealed class RibbonIcons : AxHost
                     g.DrawLine(tool,9,5,23,5);
                     g.FillPolygon(Brushes.Teal,new[]{new Point(6,10),new Point(26,28),new Point(26,10),new Point(6,28)});
                     break;
+                case "Continue":
+                    g.DrawLine(tool,5,1,5,18);
+                    g.DrawLine(tool,16,20,16,31);
+                    g.DrawLine(tool,10,25,22,25);
+                    goto default;
                 default:
                     if(id=="Reroute") g.DrawLine(tool,15,21,29,28);
                     g.FillPolygon(Brushes.ForestGreen,new[]{new Point(21,1),new Point(31,9),new Point(21,17)});

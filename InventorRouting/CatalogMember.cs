@@ -147,6 +147,10 @@ internal sealed class CatalogPlacement
     internal readonly CatalogMember Member;
     internal readonly CatalogPort Inlet,Outlet;
     internal readonly Connection Source;
+    private readonly double roll;
+    // The same fitting and roll on another connection.
+    internal CatalogPlacement On(Connection source)=>new(source,Member,Inlet,Outlet,roll);
+    internal double Length=>(Outlet.Center-Inlet.Center).Length;
     private readonly XYZ localX,localY,localZ,x,y,z;
     internal XYZ End => Position(Outlet.Center);
     internal XYZ Direction => Rotate(Outlet.Normal);
@@ -156,7 +160,7 @@ internal sealed class CatalogPlacement
             (inlet.Center-outlet.Center).Length<=1e-5 || !source.CanCreate)
             throw new InvalidOperationException("Choose an inlet and a separate outlet.");
         if(double.IsNaN(roll) || double.IsInfinity(roll)) throw new ArgumentOutOfRangeException(nameof(roll));
-        Member=member; Inlet=inlet; Outlet=outlet; Source=source;
+        Member=member; Inlet=inlet; Outlet=outlet; Source=source; this.roll=roll;
         localZ=inlet.Normal*(-1);
         // A branch defines the zero-roll plane even when continuing along a tee's run.
         var lateral=member.Ports.Select(p=>p.Center-inlet.Center)

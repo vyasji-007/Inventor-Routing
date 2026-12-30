@@ -8,8 +8,8 @@ namespace Routing;
 public sealed partial class Server
 {
     private UserInputEvents input=null!;
-    private ButtonDefinition editPart=null!,insertInline=null!,reroute=null!;
-    private enum Operation { Edit, Insert, Reroute }
+    private ButtonDefinition editPart=null!,insertInline=null!,reroute=null!,continueRoute=null!;
+    private enum Operation { Edit, Insert, Reroute, Continue }
 
     private ButtonDefinition Button(string title,string id,string help) =>
         app.CommandManager.ControlDefinitions.AddButtonDefinition(title,"Routing."+id,
@@ -19,8 +19,10 @@ public sealed partial class Server
     {
         reroute=Button("Reroute From","Reroute","Keep the selected part and replace downstream components in this route.");
         reroute.OnExecute+=RerouteSelected;
+        continueRoute=Button("Continue Route","Continue","Select a routed part with a free end and add more parts to the same route assembly.");
+        continueRoute.OnExecute+=ContinueSelected;
         editPart=Button("Edit Route Part","Edit","Change the dimensions of a routed part, or the size of a Content Center part.");
-        insertInline=Button("Insert Inline","Inline","Insert a component at the joint after a routed Straight.");
+        insertInline=Button("Insert Inline","Inline","Insert a component, such as a valve, after any routed part, at an open end, at the route start or at a distance along a pipe.");
         editPart.OnExecute+=EditSelected;
         insertInline.OnExecute+=InsertSelected;
         input=app.CommandManager.UserInputEvents;
@@ -30,14 +32,16 @@ public sealed partial class Server
     private void UnregisterEditors()
     {
         if(reroute!=null) Disconnect(()=>reroute.OnExecute-=RerouteSelected);
+        if(continueRoute!=null) Disconnect(()=>continueRoute.OnExecute-=ContinueSelected);
         if(input!=null) Disconnect(()=>input.OnDoubleClick-=DoubleClick);
         if(editPart!=null) Disconnect(()=>editPart.OnExecute-=EditSelected);
         if(insertInline!=null) Disconnect(()=>insertInline.OnExecute-=InsertSelected);
         input=null!;
-        editPart=insertInline=reroute=null!;
+        editPart=insertInline=reroute=continueRoute=null!;
     }
 
     private void RerouteSelected(NameValueMap _) => SelectedPart(Operation.Reroute);
+    private void ContinueSelected(NameValueMap _) => SelectedPart(Operation.Continue);
     private void EditSelected(NameValueMap _) => SelectedPart(Operation.Edit);
     private void InsertSelected(NameValueMap _) => SelectedPart(Operation.Insert);
 
@@ -129,13 +133,18 @@ public sealed partial class Server
             if(panel!=null) throw new InvalidOperationException("Finish the current run before editing it.");
             if(app.ActiveDocument is not AssemblyDocument top || app.ActiveEditDocument!=app.ActiveDocument) return;
             object? selection=top.SelectSet.Count==1 ? top.SelectSet[1] : null;
-            var item=selection==null ? null : Native(selection);
+            var item=selection==null ? null : Routed(selection);
             if(Kind(item)=="")
             {
                 var picked=app.CommandManager.Pick(SelectionFilterEnum.kAssemblyLeafOccurrenceFilter,
-                    operation==Operation.Insert ? "Pick the Straight before the joint." : "Pick a routed part.");
+                    operation switch
+                    {
+                        Operation.Insert=>"Pick the routed part where the component goes.",
+                        Operation.Continue=>"Pick the part at the free end of the route.",
+                        _=>"Pick a routed part."
+                    });
                 if(picked==null) return;
-                item=Native(picked);
+                item=Routed(picked);
             }
             if(Kind(item)=="") throw new InvalidOperationException("Select an individual component in a Routing assembly.");
             Edit(top,item!,operation);
@@ -155,13 +164,10 @@ public sealed partial class Server
             if(!route.IsModifiable || !top.IsModifiable)
                 throw new InvalidOperationException("Check out the route and make sure it can be edited.");
             if(operation==Operation.Reroute) { Restart(top,route,item); return; }
+            if(operation==Operation.Continue) { ContinueRoute(top,route,item); return; }
+            if(operation==Operation.Insert) { InsertComponent(top,route,item); return; }
             string kind=Kind(item);
-            if(operation==Operation.Insert)
-            {
-                if(kind!="Straight") throw new InvalidOperationException("Select the Straight immediately before the joint.");
-                InsertAtJoint(top,route,item);
-            }
-            else if(kind=="Content") ResizeMember(top,route,item);
+            if(kind=="Content") ResizeMember(top,route,item);
             else if(Dimensions.ContainsKey(kind)) EditDimensions(top,route,item,kind);
             else throw new InvalidOperationException("Edit this external component in its source document.");
         }
@@ -257,32 +263,5 @@ public sealed partial class Server
             RouteInfo.Mark(item,"Content",member);
         },ConfirmSize)) return;
         app.StatusBarText="Size changed. Verify mating diameters, specifications and clearances before saving.";
-    }
-
-    private void InsertAtJoint(AssemblyDocument top,AssemblyDocument route,ComponentOccurrence straight)
-    {
-        var joints=straight.Constraints.Cast<AssemblyConstraint>().OfType<InsertConstraint>()
-            .Where(c=>!c.Suppressed && c.EntityOne is EdgeProxy e && e.ContainingOccurrence==straight).ToArray();
-        if(joints.Length!=1 || !joints[0].AxesOpposed || Math.Abs((double)joints[0].Distance.Value)>1e-5)
-            throw new InvalidOperationException("Choose a Straight with one outgoing face-to-face connection.");
-        var joint=joints[0];
-        var source=Connection.Read(joint.EntityOne);
-        if(!source.CanCreate) throw new InvalidOperationException("The selected joint is not a circular Straight outlet.");
-        var file=ChooseComponent(this);
-        if(file==null) return;
-        var member=CatalogMember.OpenComponent(app,file,source);
-        using var dialog=new RouteDialog(top,"Insert Inline",440);
-        var placement=dialog.Insert(this,source,member,Connection.Read(joint.EntityTwo,true));
-        if(placement==null) return;
-        Modify(top,route,"Insert inline component",()=>{
-            var downstream=joint.EntityTwo;
-            var outlet=new RouteBuilder(app).PlaceCatalog(route,placement);
-            var converted=joint.ConvertToInsertConstraint2(outlet.CheckedEdge(),downstream,true,0d,joint.LockRotation);
-            if(!route.Update2(false) || converted.HealthStatus!=HealthStatusEnum.kUpToDateHealth)
-                throw new InvalidOperationException("The downstream joint could not be reconnected.");
-            var next=Connection.Read(converted.EntityTwo,true);
-            if(!next.CanCreate || (next.Center-outlet.Center).Length>1e-5 || (next.Direction+outlet.Direction).Length>1e-5)
-                throw new InvalidOperationException("The downstream inlet does not match the new outlet.");
-        });
     }
 }

@@ -102,7 +102,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         foreach (RibbonPanel item in tab.RibbonPanels)
             if (item.InternalName == PanelName) { group = item; break; }
         group ??= tab.RibbonPanels.Add("Routing",PanelName,Client);
-        foreach(var button in new[]{command,editPart,insertInline,reroute,updateCenter,showLibrary})
+        foreach(var button in new[]{command,continueRoute,editPart,insertInline,reroute,updateCenter,showLibrary})
         {
             bool present=false;
             foreach(CommandControl item in group.CommandControls)
@@ -422,8 +422,10 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 Disconnect(panel.Dispose);
             }
             panel = null;
+            bool unsaved=run?.Unsaved==true;
             try { run?.Dispose(); }
             catch(Exception ex) { Forms.MessageBox.Show(this,ex.Message,"Save route assembly"); }
+            if(unsaved) Disconnect(()=>app.StatusBarText="The route had unsaved changes before you continued it. Save the assembly to keep them.");
             run=null;
             port = null;
             selection = null;

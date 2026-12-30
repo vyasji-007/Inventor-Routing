@@ -27,20 +27,24 @@ public sealed partial class Server
         var links=inserts.Select(c=>(From:c.AffectedOccurrenceOne.Name,To:c.AffectedOccurrenceTwo.Name)).ToArray();
         if(links.Any(e=>!parts.ContainsKey(e.From) || !parts.ContainsKey(e.To)))
             throw new InvalidOperationException("Unresolved route joint.");
-        var names=RouteInfo.Tail(kept.Name,links);
+        var after=inserts.Where(c=>c.AffectedOccurrenceOne.Name==kept.Name).ToArray();
+        if(after.Length==0) throw new InvalidOperationException($"Nothing follows {kept.Name}. Use Continue Route to add parts there.");
+        int branch=0;
+        if(after.Length>1)
+        {
+            using var choose=new RouteDialog(top,"Reroute From",270);
+            branch=choose.Choose(this,"This part continues in more than one direction. Choose what to replace",
+                after.Select(c=>c.AffectedOccurrenceTwo.Name+" and everything after it").ToArray(),false,"Continue");
+            if(branch<0) return;
+        }
+        var joint=after[branch];
+        var names=RouteInfo.Tail(joint.AffectedOccurrenceTwo.Name,links);
         var tail=names.Select(name=>parts[name]).ToArray();
-        var joint=inserts.Single(c=>c.AffectedOccurrenceOne.Name==kept.Name);
         var outlet=Connection.Read(joint.EntityOne,true);
         if(!outlet.CanCreate || !joint.AxesOpposed || Math.Abs((double)joint.Distance.Value)>1e-5)
             throw new InvalidOperationException("Choose a circular, zero-gap outlet.");
         outlet=Connection.Read(RouteBuilder.RimAt(kept,outlet.Center,outlet.OD!.Value,outlet.Direction),true);
-        // After a kept flange or gasket the next part has to close the joint.
-        string last=Kind(kept);
-        double od=outlet.OD!.Value*10,bore=outlet.ID!.Value*10;
-        if(last=="Gasket") outlet.Joint=new Joint(od,bore,null,null,true);
-        else if(last=="Flange" && kept.Definition is PartComponentDefinition flange &&
-            Math.Abs((double)flange.Parameters["FlangeOD"].Value*10-od)<1e-3)
-            outlet.Joint=Table.Face(od,bore) ?? new Joint(od,bore,(double)flange.Parameters["PipeOD"].Value*10);
+        outlet.Joint=FaceJoint(kept,OpenEnds.Measure(kept),outlet);
         using var dialog=new RouteDialog(top,"Reroute From",390);
         if(dialog.Choose(this,$"Keep {kept.Name}. Placing the first replacement removes these {tail.Length} occurrences from {route.DisplayName}. Files stay on disk. Finish without placing to cancel.",names,true)<0) return;
         var owner=owners[1];

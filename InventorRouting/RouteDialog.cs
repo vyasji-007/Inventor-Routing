@@ -45,12 +45,12 @@ internal sealed class RouteDialog : Form
 
     private void Caption(string text) => Add(new Label {AutoSize=true,Text=text,UseMnemonic=false});
 
-    internal int Choose(System.Windows.Forms.IWin32Window owner,string prompt,string[] names,bool confirm=false)
+    internal int Choose(System.Windows.Forms.IWin32Window owner,string prompt,string[] names,bool confirm=false,string action="Edit")
     {
         Caption(prompt);
         var list=Add(new ListBox {HorizontalScrollbar=true,IntegralHeight=false},true);
         list.Items.AddRange(names);
-        apply.Text=confirm ? "Continue" : "Edit";
+        apply.Text=confirm ? "Continue" : action;
         apply.Enabled=confirm;
         if(confirm) list.SelectionMode=SelectionMode.None;
         else
@@ -75,12 +75,46 @@ internal sealed class RouteDialog : Form
         throw new ArgumentException("Enter a positive number for "+field.AccessibleName+".");
     }
 
-    internal CatalogPlacement? Insert(IWin32Window owner,Connection source,CatalogMember member,Connection downstream)
+    // Lengths holds the pipe length in mm for places along a pipe, and null for the others.
+    internal bool Position(IWin32Window owner,string[] places,double?[] lengths,out int place,out double distance,out bool keep)
+    {
+        Caption("Position");
+        var where=Add(new ComboBox {AccessibleName="Position",DropDownStyle=ComboBoxStyle.DropDownList,DropDownWidth=700});
+        where.Items.AddRange(places);
+        Caption("Distance along the pipe (mm)    ·    F2  fx");
+        var field=Add(new TextBox {AccessibleName="Distance"});
+        fx.Attach(field);
+        var stay=Add(new CheckBox {AutoSize=true,Checked=true,Text="Shorten the pipe so that the parts after it stay in place"});
+        var note=Add(new Label {AutoSize=true,Padding=new Padding(5)});
+        double value=0;
+        void Check()
+        {
+            double? length=lengths[where.SelectedIndex];
+            field.Enabled=stay.Enabled=length!=null;
+            bool ok=length==null || (fx.Try(field.Text,"mm",out value) && value>0 && value<length);
+            field.BackColor=ok || field.TextLength==0 ? SystemColors.Window : Color.MistyRose;
+            note.Text=length!=null ? $"The pipe is {length:0.###} mm long. The component starts or ends at this distance, on the side you measure from." :
+                "Next, choose the component file.";
+            apply.Enabled=ok;
+        }
+        where.SelectedIndexChanged+=(_,_)=>{ Check(); if(field.Enabled) field.Focus(); };
+        field.TextChanged+=(_,_)=>Check();
+        apply.Text="Continue";
+        where.SelectedIndex=0;
+        bool accepted=ShowDialog(owner)==DialogResult.OK;
+        place=where.SelectedIndex;
+        distance=value;
+        keep=stay.Checked;
+        return accepted;
+    }
+
+    // At the route start the component's outlet mates with the first part, so its two ends swap roles.
+    internal CatalogPlacement? Insert(IWin32Window owner,Connection source,CatalogMember member,Connection? neighbor,bool coaxial,bool start,string effect)
     {
         Caption(System.IO.Path.GetFileName(member.FileName));
-        Caption("Inlet • select the mating end");
+        Caption(start ? "Outlet • mates with the first routed part" : "Inlet • select the mating end");
         var inlet=Add(new ComboBox {AccessibleName="Inlet",DropDownStyle=ComboBoxStyle.DropDownList});
-        Caption("Outlet • opposite, on the same axis");
+        Caption(start ? "Inlet • mates with the starting edge" : coaxial ? "Outlet • opposite, on the same axis" : "Other end");
         var outlet=Add(new ComboBox {AccessibleName="Outlet",DropDownStyle=ComboBoxStyle.DropDownList});
         inlet.DropDownWidth=outlet.DropDownWidth=700;
         var roll=Measure("Roll (degrees)",0);
@@ -88,16 +122,17 @@ internal sealed class RouteDialog : Form
         void Warn()
         {
             if(inlet.SelectedItem is not CatalogPort a || outlet.SelectedItem is not CatalogPort b) return;
-            bool mismatch=!a.Fits(source) || !b.Fits(downstream);
+            bool mismatch=!a.Fits(source) || (neighbor!=null && !b.Fits(neighbor));
             warning.BackColor=mismatch ? Color.FromArgb(255,220,128) : SystemColors.Control;
             warning.ForeColor=mismatch ? Color.DarkRed : SystemColors.ControlText;
-            warning.Text=mismatch ? $"OD MISMATCH (mm)   {source.OD*10:0.###} → {a.OD*10:0.###}   |   {b.OD*10:0.###} → {downstream.OD*10:0.###}" :
-                "Downstream components move by the face-to-face distance.";
+            warning.Text=mismatch ? $"OD MISMATCH (mm)   {source.OD*10:0.###} → {a.OD*10:0.###}"+
+                (neighbor==null ? "" : $"   |   {b.OD*10:0.###} → {neighbor.OD*10:0.###}") : effect;
             apply.Text=mismatch ? "Insert anyway" : "Apply";
         }
         bool Pair(CatalogPort from,CatalogPort to)
         {
             var delta=to.Center-from.Center;
+            if(!coaxial) return delta.Length>1e-5;
             return (to.Normal+from.Normal).Length<1e-5 &&
                 delta.Dot(to.Normal)>1e-5 && delta.Cross(to.Normal).Length<1e-5;
         }
@@ -111,7 +146,7 @@ internal sealed class RouteDialog : Form
         outlet.SelectedIndexChanged+=(_,_)=>{ apply.Enabled=outlet.SelectedIndex>=0; Warn(); };
         inlet.Items.AddRange(member.Ports.Where(p=>member.Ports.Any(to=>Pair(p,to))).OrderByDescending(p=>p.Fits(source)).ToArray());
         if(inlet.Items.Count==0)
-            throw new InvalidOperationException("Insert Inline needs two opposite ports on the same axis.");
+            throw new InvalidOperationException("This position needs a component with two opposite ends on the same axis. For another shape, insert it at an open end and use Continue Route after it.");
         inlet.SelectedIndex=0;
         if(ShowDialog(owner)!=DialogResult.OK) return null;
         if(!fx.Try(roll.Text,"deg",out var rotation) || Math.Abs(rotation)>360) throw new ArgumentException("Invalid roll expression.");

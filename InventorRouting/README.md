@@ -1,4 +1,4 @@
-# Routing 2.0
+# Routing 2.1
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange and Gasket. Content Center is not needed.
 
@@ -27,12 +27,19 @@
 ## Other commands
 
 - **Edit Route Part** changes the dimensions of a placed part.
-- **Insert Inline** adds a component, such as a valve, after a Straight.
-- **Reroute From** keeps a part and replaces everything after it.
+- **Continue Route** adds more parts to a finished route, in the same route assembly. Select the part at the free end, or a Tee with a free branch. After a flange face it offers a gasket or the mating flange.
+- **Insert Inline** adds a component file, such as a valve or an instrument. Select any routed part, then choose the position:
+  - between that part and the next or previous one
+  - at an open end
+  - at the route start
+  - at a distance along a pipe, measured from either end. The pipe is cut in two. By default the component takes its length out of the pipe, so that the parts after it stay in place.
+- **Reroute From** keeps a part and replaces everything after it. At a Tee with two used ends it asks which branch to replace.
+
+Continue Route and Insert Inline need a route that is placed once, directly in the open assembly, or the route opened by itself. A pipe whose file is used more than once cannot be cut.
 
 ## What was checked
 
-Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Flange, Gasket and the Content Center option still need a check in Inventor.
+Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Continue Route, the new Insert Inline positions, Flange, Gasket and the Content Center option still need a check in Inventor.
 
 ## Build and install
 

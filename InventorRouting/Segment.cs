@@ -107,6 +107,21 @@ internal sealed class Segment
 
     internal static Segment Straight(Connection inlet, double length) => new(Kind.Straight, inlet, 0) { Size = Need(length, "length") };
 
+    // The rest of a pipe that Insert Inline cuts. It keeps the pipe's own diameters after any component (cm).
+    internal static Segment Rest(Connection inlet, double length, double od, double id) =>
+        new(Kind.Straight, inlet, 0) { Size = length, InletOD = od, OutletOD = od, InletID = id, OutletID = id };
+
+    // Splits a pipe around a component. The distance runs from the start of the pipe, or from its end.
+    // With keep, the component takes its length out of the pipe, so that the parts after it stay in place.
+    internal static (double First, double Second) Cut(double pipe, double component, double distance, bool fromEnd, bool keep)
+    {
+        double other = pipe - distance - (keep ? component : 0);
+        if (!(distance > 1e-3) || !(distance < pipe - 1e-3)) throw new ArgumentException($"Enter a distance between 0 and {pipe * 10:0.###} mm.");
+        if (!(other > 1e-3)) throw new ArgumentException($"This component is {component * 10:0.###} mm long, but only {(pipe - distance) * 10:0.###} mm of pipe is left there. " +
+            "Use a shorter distance, or let the parts after it move.");
+        return fromEnd ? (other, distance) : (distance, other);
+    }
+
     // Walls come from the table. Without one the part keeps the bore of the connected pipe.
     internal static Segment Elbow(Connection inlet, double radius, double angle, double straight, double? wall, double roll)
     {

@@ -36,24 +36,22 @@ internal static class RouteInfo
         }
     }
 
-    internal static string[] Tail(string start,IEnumerable<(string From,string To)> links)
+    // The first removed part and everything after it, in flow order. A route can branch at a tee.
+    internal static string[] Tail(string first,IEnumerable<(string From,string To)> links)
     {
         var edges=links.ToArray();
-        if(edges.GroupBy(e=>e.From).Any(g=>g.Count()!=1) || edges.GroupBy(e=>e.To).Any(g=>g.Count()!=1))
-            throw new InvalidOperationException("Cannot trim a branched route.");
-        var next=edges.ToDictionary(e=>e.From,e=>e.To);
-        var heads=next.Keys.Except(next.Values).ToArray();
-        var chain=new List<string>();
-        if(heads.Length==1)
+        var next=edges.ToLookup(e=>e.From,e=>e.To);
+        var heads=edges.Select(e=>e.From).Except(edges.Select(e=>e.To)).ToArray();
+        List<string> After(string name)
         {
-            var current=heads[0];
-            chain.Add(current);
-            while(next.TryGetValue(current,out var target)) chain.Add(current=target);
+            var found=new List<string> {name};
+            for(int i=0;i<found.Count;i++) found.AddRange(next[found[i]].Where(n=>!found.Contains(n)));
+            return found;
         }
-        int index=chain.IndexOf(start);
-        if(chain.Count!=edges.Length+1 || index<0 || index==chain.Count-1)
-            throw new InvalidOperationException("Select the last part to keep in a connected route with a downstream fitting or Straight.");
-        return chain.Skip(index+1).ToArray();
+        if(edges.GroupBy(e=>e.To).Any(g=>g.Count()!=1) || heads.Length!=1 || heads[0]==first ||
+            After(heads[0]).Count!=edges.Length+1 || edges.All(e=>e.To!=first))
+            throw new InvalidOperationException("Use a connected route without loops.");
+        return After(first).ToArray();
     }
 
     internal static void MarkAssembly(AssemblyDocument doc) =>
@@ -75,14 +73,23 @@ internal sealed class RouteRun : IDisposable
     private readonly string? originalVersion;
     internal Matrix? Frame { get; }
 
-    internal RouteRun(Application app,AssemblyDocument parent,AssemblyDocument existing,ComponentOccurrence owner,Action trim)
+    // Continue Route and Reroute From add to a finished route. Its owner is null when the route itself is open.
+    private readonly bool reopened,unsaved;
+    private readonly int attachments=2,references=1;
+    private bool changed;
+
+    internal RouteRun(Application app,AssemblyDocument parent,AssemblyDocument existing,ComponentOccurrence? owner,Action? trim=null)
     {
+        reopened=true;
+        unsaved=existing.Dirty;
+        attachments=owner?.Constraints.Count ?? 0;
+        references=existing.ReferencingDocuments.Count;
         this.app=app;
         this.parent=parent;
         file=existing.FullFileName;
         route=existing;
         instance=owner;
-        Frame=owner.Transformation.Copy();
+        Frame=owner?.Transformation.Copy();
         this.trim=trim;
         originalVersion=existing.ComponentDefinition.ModelGeometryVersion;
     }
@@ -113,28 +120,32 @@ internal sealed class RouteRun : IDisposable
     }
     internal bool CanUndo=>history.Count>0;
     internal bool Detached=>route==null;
+    // Finish leaves saving to the user when the route already had changes of their own.
+    internal bool Unsaved=>reopened && unsaved && changed;
+    private bool Standalone=>route!=null && route==parent;
     internal Connection Undo(Connection current)
     {
-        if(!CanUndo || route==null || instance==null)throw new InvalidOperationException("No placement to undo.");
+        if(!CanUndo || route==null || (instance==null && !Standalone))throw new InvalidOperationException("No placement to undo.");
         CheckFrame();
         var last=history.Peek();
         var def=route.ComponentDefinition;
         if(current!=last.Outlet || def.Occurrences.Count!=last.Count || def.Constraints.Count!=last.Constraints ||
-            route.ReferencingDocuments.Count!=1 || parent.ComponentDefinition.Occurrences.AllReferencedOccurrences[route].Count!=1 ||
-            instance.Constraints.Count!=2 || def.Joints.Count!=0 || !route.IsModifiable || !parent.IsModifiable)
+            route.ReferencingDocuments.Count!=references ||
+            (instance!=null && (parent.ComponentDefinition.Occurrences.AllReferencedOccurrences[route].Count!=1 ||
+                instance.Constraints.Count!=attachments)) || def.Joints.Count!=0 || !route.IsModifiable || !parent.IsModifiable)
             throw new InvalidOperationException("Route changed or shared. Undo stopped.");
         var placed=current.CheckedEdge().ContainingOccurrence;
         last.Source.CheckedEdge();
-        bool first=last.Count==1 && Frame==null;
+        bool first=last.Count==1 && !reopened;
         var tx=app.TransactionManager.StartTransaction(first?(_Document)parent:(_Document)route,"Undo routing placement");
         try
         {
-            if(first) instance.Delete2(true);
+            if(first) instance!.Delete2(true);
             else
             {
                 placed.Delete2(true);
                 if(!route.Update2(false) || def.Occurrences.Count!=last.Count-1 ||
-                    def.Constraints.Cast<AssemblyConstraint>().Any(c=>c.HealthStatus!=HealthStatusEnum.kUpToDateHealth))
+                    def.Constraints.Cast<AssemblyConstraint>().Any(c=>!c.Suppressed && c.HealthStatus!=HealthStatusEnum.kUpToDateHealth))
                     throw new InvalidOperationException("Could not restore the previous route end.");
                 CheckFrame();
             }
@@ -178,6 +189,7 @@ internal sealed class RouteRun : IDisposable
             // The first reroute edit also trims the original tail. Do not undo just half of it.
             if(trim==null) Remember(source,result);
             trim=null;
+            changed=true;
             return result;
         }
 
@@ -219,6 +231,7 @@ internal sealed class RouteRun : IDisposable
 
     private void CheckFrame()
     {
+        if(Standalone) return;
         if(instance==null || instance.Suppressed || (route!=null && (AssemblyDocument)instance.Definition.Document!=route))
             throw new InvalidOperationException("The active route is unavailable or was replaced.");
         var transform=instance.Transformation;
@@ -235,7 +248,7 @@ internal sealed class RouteRun : IDisposable
         if((route.RequiresUpdate && !route.Update2(false)) || (parent.RequiresUpdate && !parent.Update2(false)))
             throw new InvalidOperationException("Check the route constraints before continuing.");
         CheckFrame();
-        if(save && route.Dirty) route.Save2(false);
+        if(save && route.Dirty && (!reopened || (changed && !unsaved))) route.Save2(false);
         updateFailed=false;
     }
 
@@ -243,6 +256,6 @@ internal sealed class RouteRun : IDisposable
     {
         if(route==null) return;
         try { if(trim==null && !updateFailed && route.Dirty) Update(true); }
-        finally { if(Frame==null) route.ReleaseReference(); route=null; }
+        finally { if(!reopened) route.ReleaseReference(); route=null; }
     }
 }

@@ -81,10 +81,16 @@ internal static class Program
         string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Routing test " + Guid.NewGuid().ToString("N"));
         try
         {
-            RulesTest();
-            SampleTest(root);
-            ScanTest(root + " b", args.FirstOrDefault());
-            RouteTest.Run(System.IO.Path.GetDirectoryName(args.FirstOrDefault() ?? "") ?? "");
+            // An optional second argument runs one half, so that both can run side by side.
+            string? folder = System.IO.Path.GetDirectoryName(args.FirstOrDefault()), half = args.ElementAtOrDefault(1);
+            if (half != "window")
+            {
+                RulesTest();
+                SampleTest(root);
+                ScanTest(root + " b", args.FirstOrDefault());
+                ContinueTest.Run(folder);
+            }
+            if (half != "library") RouteTest.Run(folder ?? "");
             return 0;
         }
         catch (Exception ex) { Console.WriteLine("FAIL " + ex); return 1; }
