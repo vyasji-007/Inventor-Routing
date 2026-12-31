@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace Routing;
 
-// The fitting types that Routing saves, and the standards it prefers. Any other standard gets a warning.
+// The only parts that Routing ever saves: Tube & Pipe elbows, tees, reducers, flanges and gaskets. No option changes this.
+// Also the standards it prefers. Any other standard gets a warning.
 // To change them, edit these lists and rebuild.
 internal static class Rules
 {
@@ -74,8 +75,10 @@ internal static class Rules
         return allowed.Contains(type) ? type : null;
     }
     // For families that follow another standard, and for listed ones whose name says something unexpected.
-    internal static string? AnyType(string name, string folder) => Kind(name, Types) ??
-        (Other.IsMatch(name) ? null : folder.Split(':', '/', '\\').Reverse().Select(f => Kind(f, Types)).FirstOrDefault(t => t != null));
+    internal static string? AnyType(string name, string folder, string description) => Kind(name, Types) ??
+        (Other.IsMatch(name) ? null : folder.Split(':', '/', '\\').Reverse().Select(f => Kind(f, Types)).FirstOrDefault(t => t != null) ?? Kind(description, Types));
+    // The name says that it is a pipe, cap, nut or another part.
+    internal static bool OtherPart(string name) => Kind(name, Types) == null && Other.IsMatch(name);
     internal static bool Listed(string standard) => Standards.Contains(standard);
     internal static string[] Allowed(string standard) => GasketsOnly.Contains(standard) ? new[] { "Gasket" } :
         Fittings.Contains(standard) ? new[] { "Elbow", "Tee", "Reducer" } : new[] { "Flange", "Gasket" };
@@ -127,6 +130,6 @@ internal static class Rules
         ["IDF"] = "690189fb-5335-48bc-ba8f-fa4ddabb13bb", ["Other Parts"] = "5aa15e00-363f-49f2-933f-16f664388e3f",
         ["Shaft Parts"] = "7f7aeb1f-a693-4053-b835-cee3144e0d98"
     };
-    internal static bool SkipFolder(string name, string? id) => Folders.ContainsKey(name.Trim()) ||
+    internal static bool SkipFolder(string name, string? id) => Folders.ContainsKey(name.Trim()) || name.Trim().Equals("Cable & Harness", StringComparison.OrdinalIgnoreCase) ||
         (id != null && Folders.Values.Contains(id.Trim('{', '}'), StringComparer.OrdinalIgnoreCase));
 }

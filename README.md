@@ -6,8 +6,8 @@ C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe
 
 ## New in 2.3
 
-- **Update Content Center** saves elbows, tees, reducers, flanges and gaskets whose DN and OD match the table. Families of the listed standards are always saved.
-- An option saves every part in Content Center, no matter what. **Show every saved part** lists them when you pick a fitting.
+- **Update Content Center** saves elbows, tees, reducers, flanges and gaskets whose DN and OD match the table. These fittings are always saved when they follow a listed standard. No other parts are ever saved.
+- An option saves all of these five kinds, whatever their standard, DN, OD or material. **Show every saved size** lists them when you pick a fitting.
 - A different standard, material, end type or schedule only gives a warning. The Routing Library highlights these families, and the Route window shows the warning when you pick a part.
 - **Left out** shows what was not saved and why, and can include it.
 - Finish uses a part with a warning only when no other part is a match, and names it.

@@ -34,7 +34,7 @@ internal sealed class CenterPicker : Form
     private bool complete, filling;
     private readonly ComboBox standard = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, AccessibleName = "Standard" };
     private readonly TextBox search = new() { Width = 150, AccessibleName = "Search", PlaceholderText = "Search" };
-    private readonly CheckBox every = new() { Text = "Show every saved part", AutoSize = true, Margin = new Padding(8, 5, 3, 3) };
+    private readonly CheckBox every = new() { Text = "Show every saved size", AutoSize = true, Margin = new Padding(8, 5, 3, 3) };
     private readonly Label caption = new() { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(4, 8, 4, 4), UseMnemonic = false };
     private readonly Label warning = new() { Dock = DockStyle.Bottom, AutoSize = false, Height = 44, Padding = new Padding(4), UseMnemonic = false, AutoEllipsis = true, ForeColor = Color.Firebrick, AccessibleName = "Warning" };
     private readonly ListBox list = new() { Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true, AccessibleName = "Sizes" };
@@ -60,8 +60,7 @@ internal sealed class CenterPicker : Form
         every.Visible = family == null;
         every.CheckedChanged += (_, _) =>
         {
-            // Other kinds come last. Parts of an unknown kind may still be the right ones.
-            if (!complete) Read(f => !f.Ready && f.Type == type || f.Type != type);
+            if (!complete) Read(f => !f.Ready && f.Type == type);
             complete = true;
             Standards();
             Fill();
@@ -94,8 +93,8 @@ internal sealed class CenterPicker : Form
             {
                 bool first = pipe is double a && size.OD is double x && Math.Abs(a - x) <= .06, second = pipe is double b && size.OD2 is double y && Math.Abs(b - y) <= .06;
                 bool gasket = f.Type == "Gasket" && size.OD == null && size.DN is int n && dns.Contains(n);
-                bool fits = family != null || f.Ready && f.Type == type && (pipe == null || first || second || gasket);
-                var notes = new[] { f.Warning, Rules.SizeWarning(table, row) ?? "", fits ? "" : f.Type != type ? $"not recognised as {type.ToLowerInvariant()}" : size.OD == null ? "OD is not known" : "OD does not fit" };
+                bool fits = family != null || f.Ready && (pipe == null || first || second || gasket);
+                var notes = new[] { f.Warning, Rules.SizeWarning(table, row) ?? "", fits ? "" : size.OD == null ? "OD is not known" : "OD does not fit" };
                 lines.Add(new Line(f, size, !first && second, fits, string.Join("; ", notes.Where(w => w.Length > 0)), string.Join(" / ", row.Values.Where(v => v.Length > 0).Take(3))));
             }
         }
@@ -117,13 +116,13 @@ internal sealed class CenterPicker : Form
     {
         string[] words = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var found = Listed.Where(l => (standard.SelectedIndex == 0 || l.Family.Standard == (string)standard.SelectedItem!) && words.All(w => l.ToString().Contains(w, StringComparison.CurrentCultureIgnoreCase)))
-            .OrderBy(l => !l.Fits).ThenBy(l => l.Family.Type != type).ThenBy(l => l.Turned).ThenBy(l => l.Warning.Length > 0).ThenBy(l => l.Family.Standard).ThenBy(l => l.Size.DN2).ToArray();
+            .OrderBy(l => !l.Fits).ThenBy(l => l.Turned).ThenBy(l => l.Warning.Length > 0).ThenBy(l => l.Family.Standard).ThenBy(l => l.Size.DN2).ToArray();
         list.BeginUpdate();
         list.Items.Clear();
         list.Items.AddRange(found.Take(Limit).ToArray());
         list.EndUpdate();
         caption.Text = found.Length > Limit ? $"First {Limit:N0} of {found.Length:N0} sizes. Use Search to find others." : family != null ? "All sizes of this family" :
-            every.Checked ? "Every saved size. Sizes that fit come first." : Count > 0 ? $"Saved sizes that fit OD {pipe:0.###} mm" : "No saved size fits this end. Check Show every saved part to choose one anyway.";
+            every.Checked ? "Every saved size. Sizes that fit come first." : Count > 0 ? $"Saved sizes that fit OD {pipe:0.###} mm" : "No saved size fits this end. Check Show every saved size to choose one anyway.";
         if (list.Items.Count > 0) list.SelectedIndex = 0; else { place.Enabled = false; warning.Text = ""; }
     }
 

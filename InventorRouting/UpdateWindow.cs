@@ -9,7 +9,7 @@ namespace Routing;
 // Asks what to save before Content Center is read.
 internal sealed class UpdateOptions : Form
 {
-    private readonly CheckBox all = new() { Text = "Save every part in Content Center, no matter what", AutoSize = true, Margin = new Padding(3, 12, 3, 3), UseMnemonic = false };
+    private readonly CheckBox all = new() { Text = "Save every elbow, tee, reducer, flange and gasket, no matter what", AutoSize = true, Margin = new Padding(3, 12, 3, 3), UseMnemonic = false };
     internal bool Everything => all.Checked;
 
     internal UpdateOptions(bool everything)
@@ -24,9 +24,9 @@ internal sealed class UpdateOptions : Form
         var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 12, 14, 4) };
         body.Controls.AddRange(new Control[]
         {
-            Note("Saves every fitting whose standard is on your list, and other fittings whose DN and OD match your table."),
+            Note("Saves elbows, tees, reducers, flanges and gaskets only: those of your standards, and others whose DN and OD match your table."),
             all,
-            Note("With this option, no rule leaves a part out. Differences are shown as warnings. A large Content Center can take much longer the first time.")
+            Note("With this option, their standard, DN, OD and material do not matter. Differences are shown as warnings. Other parts are never saved. A large Content Center can take much longer the first time.")
         });
         var update = new Button { Text = "Update", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };

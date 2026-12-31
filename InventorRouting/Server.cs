@@ -91,7 +91,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         command = Button("Route Start","Start",
             "Start from a pipe end and add fabricated pipe, elbows, reducers, tees, flanges and gaskets.");
         command.OnExecute += Start;
-        updateCenter=Button("Update Content Center","UpdateCenter","Optional. Save the fittings of your Content Center on this computer, or every part in it.");
+        updateCenter=Button("Update Content Center","UpdateCenter","Optional. Save the elbows, tees, reducers, flanges and gaskets of your Content Center on this computer.");
         updateCenter.OnExecute+=UpdateCenter;
         showLibrary=Button("Routing Library","Library","Optional. See the saved Content Center fittings and correct their columns.");
         showLibrary.OnExecute+=ShowLibrary;

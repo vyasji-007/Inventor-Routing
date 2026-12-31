@@ -110,8 +110,10 @@ internal sealed class LibraryWindow : Form
 
     private void Include(IEnumerable<DataGridViewRow> rows)
     {
-        var chosen = rows.Select(r => (Family)r.Tag!).ToArray();
-        if (chosen.Length == 0 || reader == null) return;
+        // Only the five kinds may enter the library. The user says which one it is when the name does not.
+        var chosen = rows.Select(r => (Family)r.Tag!).Select(f => f.Type.Length == 0 && f == current ? f with { Type = Type } : f).Where(f => f.Type.Length > 0).ToArray();
+        if (reader == null) return;
+        if (chosen.Length == 0) { MessageBox.Show(this, "First choose under Type whether this part is an elbow, tee, reducer, flange or gasket. Other parts cannot be added.", Text); return; }
         Try(() =>
         {
             reader(this, chosen);
@@ -174,7 +176,12 @@ internal sealed class LibraryWindow : Form
             editType.Items.Clear();
             foreach (var (_, box) in columns) box.Items.Clear();
             if (family == null) return;
-            if (family.Table.Length == 0) { title.Text = $"{family.Name}\nLeft out, because {family.Reason}."; return; }
+            if (family.Table.Length == 0)
+            {
+                title.Text = $"{family.Name}\nLeft out, because {family.Reason}.";
+                if (family.Type.Length == 0) { title.Text += " To add it, choose its type first."; editType.Items.AddRange(Rules.Types); }
+                return;
+            }
             try { table = library.Table(family); }
             catch (Exception ex) { title.Text = ex.Message; return; }
             editType.Items.AddRange(Rules.Types);

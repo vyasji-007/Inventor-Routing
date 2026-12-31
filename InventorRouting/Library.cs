@@ -14,7 +14,7 @@ internal sealed record Family(string Id, string Library, string Folder, string T
 {
     // Choice is "in" or "out" when the user decided, and empty when the rules did. Filter is the rule version that read the sizes.
     // Warning is about the whole family and SizeNote about some of its sizes. Neither keeps the family from being used.
-    internal const int Current = 3;
+    internal const int Current = 4;
     internal string Warnings => string.Join("; ", new[] { Warning, SizeNote }.Where(w => w.Length > 0));
     internal bool Ready => !Custom && Columns.Complete(Map, Type, Name);
     internal string Status => Custom ? "Needs typed values" : Type.Length == 0 ? "Choose type" : Ready ? Warnings.Length > 0 ? "Warning" : "Ready" : "Choose columns";
@@ -34,7 +34,7 @@ internal sealed class Library
     internal IReadOnlyList<Family> Families => data?.Families ?? Array.Empty<Family>();
     // Fittings whose DN and OD do not match, or that the user left out. Their sizes are not saved.
     internal IReadOnlyList<Family> LeftOut => data?.Left ?? Array.Empty<Family>();
-    // The last update saved every part of Content Center.
+    // The last update saved every elbow, tee, reducer, flange and gasket.
     internal bool Everything => data?.Everything ?? false;
     internal DateTime? Updated => data?.Updated;
     internal ScanReport Report { get; private set; } = new();
@@ -44,6 +44,8 @@ internal sealed class Library
         root = folder ?? DefaultFolder;
         data = Read<Data>(FileName);
         if (data?.Schema != Schema || data.Families == null || data.Families.Any(f => f?.Id == null || f.Map == null || f.Table == null)) data = null;
+        // An earlier build could save other parts. They do not belong here.
+        else data = data with { Families = data.Families.Where(f => Rules.Types.Contains(f.Type)).ToArray() };
     }
 
     // Tables never change under the same name, so each one is read from disk once.
@@ -82,6 +84,7 @@ internal sealed class Library
             yield return $"Reading sizes\n\nFamily {added.Count + Failures + 1:N0} of {chosen.Count:N0}\n{family.Name}";
             try
             {
+                if (!Rules.Types.Contains(family.Type)) throw new InvalidOperationException("Choose a type first.");
                 if (app.ContentCenter.GetContentObject(family.Id) is not Inventor.ContentFamily source) throw new IOException("The family is not in this Content Center.");
                 var entry = family with { Reason = "", Choice = "in", Filter = Family.Current };
                 var table = ReadTable(source);
@@ -106,7 +109,7 @@ internal sealed class Library
 
     // Reads names first and opens the size tables of elbows, tees, reducers, flanges and gaskets only.
     // The previous library stays in use until the whole update has finished.
-    // Everything saves each part of Content Center with all of its sizes, whatever it is.
+    // Everything saves each elbow, tee, reducer, flange and gasket with all of its sizes. Other parts are never saved.
     internal IEnumerable<string> Update(App app, bool everything = false)
     {
         var report = new ScanReport();
@@ -123,7 +126,7 @@ internal sealed class Library
             string folder = node.FullTreeViewPath ?? "";
             yield return $"Step 1 of 2: finding fittings\n\n{found.Count:N0} families found\n{folder}";
             foreach (Inventor.ContentTreeViewNode child in node.ChildNodes)
-                if (everything || !Rules.SkipFolder(child.DisplayName ?? "", child.InternalName)) pending.Push(child);
+                if (!Rules.SkipFolder(child.DisplayName ?? "", child.InternalName)) pending.Push(child);
             foreach (Inventor.ContentFamily family in node.Families)
             {
                 report.Looked++;
@@ -132,7 +135,10 @@ internal sealed class Library
                 catch (Exception ex) when (ex is not OutOfMemoryException) { report.Failed++; Trace.WriteLine(ex.Message); }
                 if (entry != null && seen.Add(entry.Id))
                 {
-                    if (old.TryGetValue(entry.Id, out var chosen) && chosen.Choice.Length > 0 && !(everything && chosen.Choice == "out")) entry = entry with { Choice = chosen.Choice, Reason = chosen.Choice == "in" ? "" : chosen.Reason };
+                    // The user already said what this part is.
+                    if (entry.Type.Length == 0 && old.TryGetValue(entry.Id, out var told) && (told.ByUser || told.Choice == "in") && told.Type.Length > 0) entry = entry with { Type = told.Type, Reason = "" };
+                    bool kind = entry.Type.Length > 0;
+                    if (old.TryGetValue(entry.Id, out var chosen) && chosen.Choice.Length > 0 && !(everything && kind && chosen.Choice == "out")) entry = entry with { Choice = chosen.Choice, Reason = chosen.Choice == "in" ? "" : chosen.Reason };
                     if (entry.Reason.Length > 0) left.Add(entry); else found.Add((family, entry));
                 }
                 if (report.Looked % 20 == 0) yield return $"Step 1 of 2: finding fittings\n\n{found.Count:N0} families found\n{folder}";
@@ -218,15 +224,22 @@ internal sealed class Library
         string? type = listed != null ? Rules.Type(listed, name, folder) : null;
         var warnings = new List<string>();
         if (listed == null) warnings.Add(standard.Length > 0 ? "standard is not on your list" : "no standard is given");
+        if (string.IsNullOrEmpty(type))
+        {
+            string? any = Rules.AnyType(name, folder, family.Description ?? "");
+            if (any != null && listed != null && !Rules.Allowed(listed).Contains(any)) warnings.Add($"{listed} has no {any.ToLowerInvariant()} in your list");
+            type = any;
+        }
+        string reason = "";
         if (type == null)
         {
-            type = Rules.AnyType(name, folder);
-            // Pipes, bolts and other parts of other standards are no fittings.
-            if (listed == null && type == null && !everything) return null;
-            if (listed != null || type == null) warnings.Add(type == null ? "its name does not say what kind of fitting it is" : $"{listed} has no {type.ToLowerInvariant()} in your list");
+            // Only the five kinds are saved. Parts of a listed standard are shown as left out, in case the name is misleading.
+            bool other = Rules.OtherPart(name);
+            if (listed == null && (other || !everything)) return null;
+            reason = other ? "its name says it is another part" : "its name does not say that it is an elbow, tee, reducer, flange or gasket";
         }
         if (Rules.Unwanted(listed ?? "", type ?? "", name + " | " + standard) is string word) warnings.Add($"name or standard contains \u201c{word}\u201d");
-        return new Family(family.ContentIdentifier, library, folder, type ?? Rules.Unclear, listed ?? (standard.Trim().Length > 0 ? standard.Trim() : "Not given"), name, family.RevisionId ?? "", new ColumnMap(), 0, "", family.IsCustom, Warning: string.Join("; ", warnings));
+        return new Family(family.ContentIdentifier, library, folder, type ?? Rules.Unclear, listed ?? (standard.Trim().Length > 0 ? standard.Trim() : "Not given"), name, family.RevisionId ?? "", new ColumnMap(), 0, "", family.IsCustom, Reason: reason, Warning: string.Join("; ", warnings));
     }
 
     // Counts the sizes that need a look.
