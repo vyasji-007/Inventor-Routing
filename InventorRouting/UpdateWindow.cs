@@ -6,6 +6,40 @@ using System.Windows.Forms;
 
 namespace Routing;
 
+// Asks what to save before Content Center is read.
+internal sealed class UpdateOptions : Form
+{
+    private readonly CheckBox all = new() { Text = "Save every part in Content Center, no matter what", AutoSize = true, Margin = new Padding(3, 12, 3, 3), UseMnemonic = false };
+    internal bool Everything => all.Checked;
+
+    internal UpdateOptions(bool everything)
+    {
+        Text = "Update Content Center";
+        Font = new Font("Segoe UI", 10);
+        ClientSize = new System.Drawing.Size(560, 250);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MinimizeBox = MaximizeBox = ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        Label Note(string text) => new() { Text = text, AutoSize = true, MaximumSize = new System.Drawing.Size(525, 0), UseMnemonic = false };
+        var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 12, 14, 4) };
+        body.Controls.AddRange(new Control[]
+        {
+            Note("Saves every fitting whose standard is on your list, and other fittings whose DN and OD match your table."),
+            all,
+            Note("With this option, no rule leaves a part out. Differences are shown as warnings. A large Content Center can take much longer the first time.")
+        });
+        var update = new Button { Text = "Update", AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+        actions.Controls.AddRange(new Control[] { cancel, update });
+        Controls.Add(body);
+        Controls.Add(actions);
+        AcceptButton = update;
+        CancelButton = cancel;
+        all.Checked = everything;
+    }
+}
+
 // Inventor objects stay on the main thread. Short work slices keep the window and Cancel responsive.
 internal sealed class UpdateWindow : Form
 {

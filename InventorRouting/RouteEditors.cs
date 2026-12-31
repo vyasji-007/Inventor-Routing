@@ -235,7 +235,7 @@ public sealed partial class Server
     private void ResizeMember(AssemblyDocument top,AssemblyDocument route,ComponentOccurrence item)
     {
         string id=RouteInfo.Read(item,"Family");
-        if(id.Length==0 || !Saved().Families.Any(f=>f.Id==id && f.Ready))
+        if(id.Length==0 || !Saved().Families.Any(f=>f.Id==id))
             throw new InvalidOperationException("This family is not in the saved list. Click Update Content Center first.");
         using var picker=new CenterPicker(Saved(),"Change size",0,null,id);
         if(picker.ShowDialog(this)!=Forms.DialogResult.OK || picker.Selected is not var (family,row)) return;

@@ -8,72 +8,123 @@ using App = Inventor.Application;
 
 namespace Routing;
 
-// Lists saved Content Center sizes that fit the connected end. It reads the saved list only.
+// Lists saved Content Center sizes that fit the connected end, or every saved size. It reads the saved list only.
 internal sealed class CenterPicker : Form
 {
-    private sealed record Line(Family Family, FittingSize Size, bool Turned)
+    private const int Limit = 2000;
+    private sealed record Line(Family Family, FittingSize Size, bool Turned, bool Fits, string Warning, string Values)
     {
-        public override string ToString()
+        private readonly string text = Describe(Family, Size, Warning, Values);
+        private static string Describe(Family family, FittingSize size, string warning, string values)
         {
             static string N(double? v) => v?.ToString("0.###") ?? "";
-            string two = Size.DN2 != null || Size.OD2 != null ? $" × {(Size.DN2 != null ? "DN " + Size.DN2 : "OD " + N(Size.OD2))}" : "";
-            return $"{(Size.DN != null ? "DN " + Size.DN : "OD " + N(Size.OD))}{two}" + (Size.Wall != null ? $"  ·  Wall {N(Size.Wall)}" : "") +
-                (Size.Schedule.Length > 0 ? "  ·  Sch " + Size.Schedule : "") + $"  ·  {Family.Standard}  ·  {Family.Name}" + (Family.Warnings.Length > 0 ? "  ·  ⚠ " + Family.Warnings : "");
+            string two = size.DN2 != null || size.OD2 != null ? $" × {(size.DN2 != null ? "DN " + size.DN2 : "OD " + N(size.OD2))}" : "";
+            // Without recognised columns, the table's own values tell the sizes apart.
+            string main = size.DN != null ? "DN " + size.DN : size.OD != null ? "OD " + N(size.OD) : values;
+            return main + two + (size.Wall != null ? $"  ·  Wall {N(size.Wall)}" : "") + (size.Schedule.Length > 0 ? "  ·  Sch " + size.Schedule : "") +
+                $"  ·  {family.Standard}  ·  {family.Name}" + (warning.Length > 0 ? "  ·  ⚠ " + warning : "");
         }
+        public override string ToString() => text;
     }
+    private readonly Library library;
+    private readonly string type;
+    private readonly string? family;
+    private readonly double? pipe;
     private readonly List<Line> lines = new();
-    private readonly ComboBox standard = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "Standard" };
+    private bool complete, filling;
+    private readonly ComboBox standard = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, AccessibleName = "Standard" };
+    private readonly TextBox search = new() { Width = 150, AccessibleName = "Search", PlaceholderText = "Search" };
+    private readonly CheckBox every = new() { Text = "Show every saved part", AutoSize = true, Margin = new Padding(8, 5, 3, 3) };
+    private readonly Label caption = new() { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(4, 8, 4, 4), UseMnemonic = false };
+    private readonly Label warning = new() { Dock = DockStyle.Bottom, AutoSize = false, Height = 44, Padding = new Padding(4), UseMnemonic = false, AutoEllipsis = true, ForeColor = Color.Firebrick, AccessibleName = "Warning" };
     private readonly ListBox list = new() { Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true, AccessibleName = "Sizes" };
     private readonly Button place = new() { Text = "Use this size", AutoSize = true, DialogResult = DialogResult.OK, Enabled = false };
     internal (Family Family, string Row)? Selected => list.SelectedItem is Line line ? (line.Family, line.Size.Id) : null;
-    internal int Count => lines.Count;
+    // What differs from the user's list, for the Route window.
+    internal string Warning => (list.SelectedItem as Line)?.Warning ?? "";
+    internal int Count => lines.Count(l => l.Fits);
 
     internal CenterPicker(Library library, string type, double od, Joint? joint, string? family = null)
     {
+        (this.library, this.type, this.family) = (library, type, family);
         Text = "Content Center — " + type;
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(680, 420);
-        MinimumSize = new Size(480, 300);
+        ClientSize = new Size(760, 460);
+        MinimumSize = new Size(560, 340);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = MinimizeBox = false;
         // At a flange face the pipe size comes from the flange, not from the face.
-        double? pipe = joint == null ? od : joint.PipeOD;
-        int[] dns = pipe is double p ? Sizes.All.Where(s => Sizes.Fits(s.DN, p)).Select(s => s.DN).ToArray() : Array.Empty<int>();
-        foreach (var f in library.Families.Where(f => f.Ready && (family != null ? f.Id == family : f.Type == type)))
+        pipe = joint == null ? od : joint.PipeOD;
+        Read(f => family != null ? f.Id == family : f.Ready && f.Type == type);
+        complete = family != null;
+        every.Visible = family == null;
+        every.CheckedChanged += (_, _) =>
         {
-            SizeTable table;
-            try { table = library.Table(f); }
-            catch (IOException) { continue; }
-            foreach (var size in Columns.Read(table, f.Map, f.Type))
-            {
-                bool first = pipe is double a && size.OD is double x && Math.Abs(a - x) <= .06, second = pipe is double b && size.OD2 is double y && Math.Abs(b - y) <= .06;
-                bool gasket = f.Type == "Gasket" && size.OD == null && size.DN is int n && dns.Contains(n);
-                if (family != null || pipe == null || first || second || gasket) lines.Add(new Line(f, size, !first && second));
-            }
-        }
-        var caption = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(4, 8, 4, 4), UseMnemonic = false,
-            Text = family != null ? "All sizes of this family" : lines.Count > 0 ? $"Saved sizes that fit OD {pipe:0.###} mm" : "No saved size fits this end. Clear Use Content Center to work with your table." };
-        standard.Items.Add("All standards");
-        standard.Items.AddRange(lines.Select(l => l.Family.Standard).Distinct().OrderBy(s => s).ToArray());
-        standard.SelectedIndex = 0;
-        standard.SelectedIndexChanged += (_, _) => Fill();
-        list.SelectedIndexChanged += (_, _) => place.Enabled = list.SelectedIndex >= 0;
+            // Other kinds come last. Parts of an unknown kind may still be the right ones.
+            if (!complete) Read(f => !f.Ready && f.Type == type || f.Type != type);
+            complete = true;
+            Standards();
+            Fill();
+        };
+        standard.SelectedIndexChanged += (_, _) => { if (!filling) Fill(); };
+        search.TextChanged += (_, _) => Fill();
+        list.SelectedIndexChanged += (_, _) => { place.Enabled = list.SelectedIndex >= 0; warning.Text = Warning.Length > 0 ? "Warning: " + Warning : ""; };
         list.DoubleClick += (_, _) => place.PerformClick();
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         actions.Controls.AddRange(new Control[] { cancel, place });
-        Controls.AddRange(new Control[] { list, standard, caption, actions });
+        var filters = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        filters.Controls.AddRange(new Control[] { standard, search, every });
+        Controls.AddRange(new Control[] { list, filters, caption, warning, actions });
         AcceptButton = place;
         CancelButton = cancel;
+        Standards();
         Fill();
+    }
+
+    private void Read(Func<Family, bool> wanted)
+    {
+        int[] dns = pipe is double p ? Sizes.All.Where(s => Sizes.Fits(s.DN, p)).Select(s => s.DN).ToArray() : Array.Empty<int>();
+        foreach (var f in library.Families.Where(wanted))
+        {
+            SizeTable table;
+            try { table = library.Table(f); }
+            catch (IOException) { continue; }
+            foreach (var (row, size) in table.Rows.Zip(Columns.Read(table, f.Map, f.Type)))
+            {
+                bool first = pipe is double a && size.OD is double x && Math.Abs(a - x) <= .06, second = pipe is double b && size.OD2 is double y && Math.Abs(b - y) <= .06;
+                bool gasket = f.Type == "Gasket" && size.OD == null && size.DN is int n && dns.Contains(n);
+                bool fits = family != null || f.Ready && f.Type == type && (pipe == null || first || second || gasket);
+                var notes = new[] { f.Warning, Rules.SizeWarning(table, row) ?? "", fits ? "" : f.Type != type ? $"not recognised as {type.ToLowerInvariant()}" : size.OD == null ? "OD is not known" : "OD does not fit" };
+                lines.Add(new Line(f, size, !first && second, fits, string.Join("; ", notes.Where(w => w.Length > 0)), string.Join(" / ", row.Values.Where(v => v.Length > 0).Take(3))));
+            }
+        }
+    }
+
+    private IEnumerable<Line> Listed => lines.Where(l => l.Fits || every.Checked);
+    private void Standards()
+    {
+        filling = true;
+        string? keep = standard.SelectedItem as string;
+        standard.Items.Clear();
+        standard.Items.Add("All standards");
+        standard.Items.AddRange(Listed.Select(l => l.Family.Standard).Distinct().OrderBy(s => s).ToArray());
+        standard.SelectedIndex = Math.Max(0, keep == null ? 0 : standard.Items.IndexOf(keep));
+        filling = false;
     }
 
     private void Fill()
     {
+        string[] words = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var found = Listed.Where(l => (standard.SelectedIndex == 0 || l.Family.Standard == (string)standard.SelectedItem!) && words.All(w => l.ToString().Contains(w, StringComparison.CurrentCultureIgnoreCase)))
+            .OrderBy(l => !l.Fits).ThenBy(l => l.Family.Type != type).ThenBy(l => l.Turned).ThenBy(l => l.Warning.Length > 0).ThenBy(l => l.Family.Standard).ThenBy(l => l.Size.DN2).ToArray();
+        list.BeginUpdate();
         list.Items.Clear();
-        list.Items.AddRange(lines.Where(l => standard.SelectedIndex == 0 || l.Family.Standard == (string)standard.SelectedItem!)
-            .OrderBy(l => l.Turned).ThenBy(l => l.Family.Warning.Length > 0).ThenBy(l => l.Family.Standard).ThenBy(l => l.Size.DN2).ToArray());
-        if (list.Items.Count > 0) list.SelectedIndex = 0;
+        list.Items.AddRange(found.Take(Limit).ToArray());
+        list.EndUpdate();
+        caption.Text = found.Length > Limit ? $"First {Limit:N0} of {found.Length:N0} sizes. Use Search to find others." : family != null ? "All sizes of this family" :
+            every.Checked ? "Every saved size. Sizes that fit come first." : Count > 0 ? $"Saved sizes that fit OD {pipe:0.###} mm" : "No saved size fits this end. Check Show every saved part to choose one anyway.";
+        if (list.Items.Count > 0) list.SelectedIndex = 0; else { place.Enabled = false; warning.Text = ""; }
     }
 
     // Inventor returns the existing file when this member was already created.

@@ -14,7 +14,7 @@ internal sealed record Family(string Id, string Library, string Folder, string T
 {
     // Choice is "in" or "out" when the user decided, and empty when the rules did. Filter is the rule version that read the sizes.
     // Warning is about the whole family and SizeNote about some of its sizes. Neither keeps the family from being used.
-    internal const int Current = 2;
+    internal const int Current = 3;
     internal string Warnings => string.Join("; ", new[] { Warning, SizeNote }.Where(w => w.Length > 0));
     internal bool Ready => !Custom && Columns.Complete(Map, Type, Name);
     internal string Status => Custom ? "Needs typed values" : Type.Length == 0 ? "Choose type" : Ready ? Warnings.Length > 0 ? "Warning" : "Ready" : "Choose columns";
@@ -24,7 +24,7 @@ internal sealed record Family(string Id, string Library, string Folder, string T
 // Everything stays in the user's local profile. Routing has no network code and no export.
 internal sealed class Library
 {
-    private sealed record Data(int Schema, DateTime Updated, Family[] Families, Family[]? Left = null);
+    private sealed record Data(int Schema, DateTime Updated, Family[] Families, Family[]? Left = null, bool Everything = false);
     private const int Schema = 1;
     private readonly string root;
     private Data? data;
@@ -34,6 +34,8 @@ internal sealed class Library
     internal IReadOnlyList<Family> Families => data?.Families ?? Array.Empty<Family>();
     // Fittings whose DN and OD do not match, or that the user left out. Their sizes are not saved.
     internal IReadOnlyList<Family> LeftOut => data?.Left ?? Array.Empty<Family>();
+    // The last update saved every part of Content Center.
+    internal bool Everything => data?.Everything ?? false;
     internal DateTime? Updated => data?.Updated;
     internal ScanReport Report { get; private set; } = new();
 
@@ -49,10 +51,9 @@ internal sealed class Library
     internal SizeTable Table(Family family)
     {
         if (tables.TryGetValue(family.Table, out var known)) return known;
-        var table = Read<SizeTable>(TableFile(family.Table)) ?? throw new IOException("The saved sizes of this family are missing. Use Update Content Center.");
-        tables[family.Table] = table;
-        return table;
+        return tables[family.Table] = Load(family);
     }
+    private SizeTable Load(Family family) => Read<SizeTable>(TableFile(family.Table)) ?? throw new IOException("The saved sizes of this family are missing. Use Update Content Center.");
 
     // Corrections made by the user stay in place after later updates.
     internal Family Correct(Family family, string type, ColumnMap map)
@@ -69,7 +70,7 @@ internal sealed class Library
     }
 
     private static Family[] Sort(IEnumerable<Family> families) =>
-        families.OrderBy(f => Array.IndexOf(Rules.Types, f.Type)).ThenBy(f => f.Standard).ThenBy(f => f.Name).ToArray();
+        families.OrderBy(f => f.Type.Length == 0).ThenBy(f => Array.IndexOf(Rules.Types, f.Type)).ThenBy(f => f.Standard).ThenBy(f => f.Name).ToArray();
 
     // Reads the sizes of families that were left out, without another scan. The choice survives later updates.
     internal IEnumerable<string> Include(App app, IReadOnlyList<Family> chosen)
@@ -105,7 +106,8 @@ internal sealed class Library
 
     // Reads names first and opens the size tables of elbows, tees, reducers, flanges and gaskets only.
     // The previous library stays in use until the whole update has finished.
-    internal IEnumerable<string> Update(App app)
+    // Everything saves each part of Content Center with all of its sizes, whatever it is.
+    internal IEnumerable<string> Update(App app, bool everything = false)
     {
         var report = new ScanReport();
         var clock = Stopwatch.StartNew();
@@ -121,16 +123,16 @@ internal sealed class Library
             string folder = node.FullTreeViewPath ?? "";
             yield return $"Step 1 of 2: finding fittings\n\n{found.Count:N0} families found\n{folder}";
             foreach (Inventor.ContentTreeViewNode child in node.ChildNodes)
-                if (!Rules.SkipFolder(child.DisplayName ?? "", child.InternalName)) pending.Push(child);
+                if (everything || !Rules.SkipFolder(child.DisplayName ?? "", child.InternalName)) pending.Push(child);
             foreach (Inventor.ContentFamily family in node.Families)
             {
                 report.Looked++;
                 Family? entry = null;
-                try { entry = Match(family, folder); }
+                try { entry = Match(family, folder, everything); }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { report.Failed++; Trace.WriteLine(ex.Message); }
                 if (entry != null && seen.Add(entry.Id))
                 {
-                    if (old.TryGetValue(entry.Id, out var chosen) && chosen.Choice.Length > 0) entry = entry with { Choice = chosen.Choice, Reason = chosen.Choice == "in" ? "" : chosen.Reason };
+                    if (old.TryGetValue(entry.Id, out var chosen) && chosen.Choice.Length > 0 && !(everything && chosen.Choice == "out")) entry = entry with { Choice = chosen.Choice, Reason = chosen.Choice == "in" ? "" : chosen.Reason };
                     if (entry.Reason.Length > 0) left.Add(entry); else found.Add((family, entry));
                 }
                 if (report.Looked % 20 == 0) yield return $"Step 1 of 2: finding fittings\n\n{found.Count:N0} families found\n{folder}";
@@ -153,27 +155,31 @@ internal sealed class Library
             old.TryGetValue(entry.Id, out var before);
             string type = before?.ByUser == true ? before.Type : entry.Type;
             bool unchanged = before != null && entry.Revision.Length > 0 && before.Revision == entry.Revision && before.Filter == Family.Current;
-            if (unchanged && before!.Table.Length == 0 && before.Reason.Length > 0 && entry.Choice.Length == 0)
+            // Another mode kept other sizes of families that do not follow a listed standard.
+            bool sameSizes = everything == Everything || Rules.Listed(entry.Standard) || entry.Choice == "in";
+            if (!everything && unchanged && before!.Table.Length == 0 && before.Reason.Length > 0 && entry.Choice.Length == 0)
             {
                 left.Add(entry with { Reason = before.Reason, Filter = Family.Current });
                 report.Reused++;
                 continue;
             }
-            if (unchanged && File.Exists(TableFile(before!.Table)))
+            bool saved = unchanged && before!.Table.Length > 0 && File.Exists(TableFile(before.Table));
+            if (saved && sameSizes)
             {
-                var same = entry with { Type = type, Map = before.Map, Sizes = before.Sizes, Table = before.Table, ByUser = before.ByUser, Filter = Family.Current };
+                var stored = Load(before!);
+                var same = entry with { Type = type, Map = before!.Map, Sizes = before.Sizes, Table = before.Table, ByUser = before.ByUser, Filter = Family.Current };
                 // Column detection improves between versions, so repeat it from the saved table unless the user chose the columns.
-                done.Add(Describe(!before.ByUser ? same with { Map = Columns.Guess(Table(before), type) } : same, Table(before)));
+                done.Add(Describe(!before.ByUser ? same with { Map = Columns.Guess(stored, type) } : same, stored));
                 report.Reused++;
                 continue;
             }
             Family? result = null;
             try
             {
-                var table = ReadTable(source);
+                var table = saved && Everything ? Load(before!) : ReadTable(source);
                 int all = table.Rows.Length;
                 // Families of a listed standard, and those the user included, keep every size. Others keep the sizes that match.
-                if (!Rules.Listed(entry.Standard) && entry.Choice != "in")
+                if (!everything && !Rules.Listed(entry.Standard) && entry.Choice != "in")
                 {
                     var map = before?.ByUser == true ? before.Map : Columns.Guess(table, type);
                     table = table with { Rows = table.Rows.Zip(Columns.Read(table, map, type)).Where(x => Sizes.Matches(x.Second, map.DN.Length > 0, type)).Select(x => x.First).ToArray() };
@@ -189,11 +195,11 @@ internal sealed class Library
                 }
                 else left.Add(entry with { Reason = all > 0 ? "no DN and OD match your table" : "it has no sizes", Filter = Family.Current });
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { report.Failed++; Trace.WriteLine(ex.Message); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { report.Failed++; left.Add(entry with { Reason = "it could not be read: " + ex.Message }); Trace.WriteLine(ex.Message); }
             if (result != null) done.Add(result);
         }
-        if (done.Count + left.Count == 0) throw new InvalidOperationException("The sizes of the matching families could not be read, so nothing was saved.");
-        Save(new Data(Schema, DateTime.Now, Sort(done), Sort(left)));
+        if (done.Count == 0 && report.Failed > 0) throw new InvalidOperationException("The sizes of the matching families could not be read, so nothing was saved.");
+        Save(new Data(Schema, DateTime.Now, Sort(done), Sort(left), everything));
         Clean();
         report.Unwanted = left.Count;
         report.Saved = done.Count;
@@ -202,12 +208,13 @@ internal sealed class Library
         Report = report;
     }
 
-    private static Family? Match(Inventor.ContentFamily family, string folder)
+    private static Family? Match(Inventor.ContentFamily family, string folder, bool everything)
     {
         string library = family.LibraryName ?? "";
-        if (Rules.SkipLibrary(library)) return null;
         string name = family.DisplayName ?? "", standard = family.Standard ?? "", organization = family.StandardOrganization ?? "";
-        string? listed = Rules.Standard(organization, standard, name, folder);
+        string? listed = Rules.Standard(organization, standard, name, folder, family.Description ?? "");
+        // A listed standard is always saved, in any library.
+        if (listed == null && !everything && Rules.SkipLibrary(library)) return null;
         string? type = listed != null ? Rules.Type(listed, name, folder) : null;
         var warnings = new List<string>();
         if (listed == null) warnings.Add(standard.Length > 0 ? "standard is not on your list" : "no standard is given");
@@ -215,8 +222,8 @@ internal sealed class Library
         {
             type = Rules.AnyType(name, folder);
             // Pipes, bolts and other parts of other standards are no fittings.
-            if (listed == null && type == null) return null;
-            if (listed != null) warnings.Add(type == null ? "its name does not say what kind of fitting it is" : $"{listed} has no {type.ToLowerInvariant()} in your list");
+            if (listed == null && type == null && !everything) return null;
+            if (listed != null || type == null) warnings.Add(type == null ? "its name does not say what kind of fitting it is" : $"{listed} has no {type.ToLowerInvariant()} in your list");
         }
         if (Rules.Unwanted(listed ?? "", type ?? "", name + " | " + standard) is string word) warnings.Add($"name or standard contains \u201c{word}\u201d");
         return new Family(family.ContentIdentifier, library, folder, type ?? Rules.Unclear, listed ?? (standard.Trim().Length > 0 ? standard.Trim() : "Not given"), name, family.RevisionId ?? "", new ColumnMap(), 0, "", family.IsCustom, Warning: string.Join("; ", warnings));

@@ -29,14 +29,18 @@ internal static class Rules
     }
     private static string? Find(string text) => Designation.Matches(text).Select(m => Listed(m.Groups[1].Value, m.Groups[2].Value)).FirstOrDefault(s => s != null);
 
+    // These numbers belong to one standard only, so they count even without DIN or EN in front.
+    private static readonly Regex Alone = Rule(@"(?<![\d.,])(?:11865|10253|10374|11864|32676|11851|11853)(?!\d|[.,]\d)");
+    private static string? Number(string text) => Alone.Match(text) is { Success: true } m ? Listed("", m.Value) : null;
+
     // The listed standard that a family follows, or null.
-    internal static string? Standard(string organization, string standard, string name, string folder)
+    internal static string? Standard(string organization, string standard, string name, string folder, string description = "")
     {
-        if ((Find(standard) ?? Find(name)) is string direct) return direct;
+        if ((Find(standard) ?? Find(name) ?? Number(standard) ?? Number(name)) is string direct) return direct;
         var bare = Bare.Match(standard);
         if (bare.Success && Body.IsMatch(organization)) return Listed(organization, bare.Groups[1].Value);
         // The folder decides only when the family itself names no other standard.
-        return Regex.IsMatch(standard, @"\d{3}") || Designation.IsMatch(name) ? null : Find(folder);
+        return Regex.IsMatch(standard, @"\d{3}") || Designation.IsMatch(name) ? null : Find(folder) ?? Find(description);
     }
 
     private static readonly (string Type, Regex Words)[] Words =

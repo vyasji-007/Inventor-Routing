@@ -33,6 +33,7 @@ internal sealed class RoutePanel : RoutingWindow
     private Kind kind;
     private Connection? port;
     private CatalogMember? member;
+    private string memberWarning = "";
     private bool filling, eccentric, faceFirst;
     private int from = 1, to = 2;
     private string lastLength = "";
@@ -261,7 +262,7 @@ internal sealed class RoutePanel : RoutingWindow
                 Put(inletLabel, 16, 328, 21); y += 22; Put(inlets, 16, 328); y += 36;
                 Put(exitLabel, 16, 328, 21); y += 22; Put(exits, 16, 328); y += 36;
                 Turning();
-                Put(note, 16, 328, 52); y += 56;
+                Put(note, 16, 328, 86); y += 90;
                 bottom = y;
                 Row((back, 16, 130), (primary, 155, 189));
                 back.Text = "Back";
@@ -552,9 +553,10 @@ internal sealed class RoutePanel : RoutingWindow
         CreateRequested?.Invoke(Preview);
     }
 
-    internal void DisplayMember(CatalogMember selected)
+    internal void DisplayMember(CatalogMember selected, string warning = "")
     {
         member = selected;
+        memberWarning = warning;
         Show(Step.Member);
     }
 
@@ -575,8 +577,9 @@ internal sealed class RoutePanel : RoutingWindow
         if (exits.Items.Count > 0) exits.SelectedIndex = 0;
         filling = false;
         bool mismatch = !inlet.Fits(port!);
-        note.ForeColor = mismatch ? Color.Firebrick : Accent;
-        note.Text = mismatch ? $"OD MISMATCH   {Mm(port!.OD)} → {Mm(inlet.OD)}. Check the joint before placing." : "Rings mark the ends. The arrow shows the next routing direction.";
+        note.ForeColor = mismatch || memberWarning.Length > 0 ? Color.Firebrick : Accent;
+        string warning = memberWarning.Length > 0 ? "WARNING   " + memberWarning : "";
+        note.Text = mismatch ? $"OD MISMATCH   {Mm(port!.OD)} → {Mm(inlet.OD)}. Check the joint before placing." + (warning.Length > 0 ? "\n" + warning : "") : warning.Length > 0 ? warning : "Rings mark the ends. The arrow shows the next routing direction.";
         primary.Text = mismatch ? "Place anyway" : "Place fitting";
         Recalculate();
     }

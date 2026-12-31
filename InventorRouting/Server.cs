@@ -42,7 +42,13 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private void UpdateCenter(NameValueMap context) => WhileIdle(()=>
     {
         var saved=Saved();
-        using(var window=new UpdateWindow(saved.Update(app)))
+        bool everything;
+        using(var options=new UpdateOptions(saved.Everything))
+        {
+            if(options.ShowDialog(this)!=Forms.DialogResult.OK) return;
+            everything=options.Everything;
+        }
+        using(var window=new UpdateWindow(saved.Update(app,everything)))
         {
             var result=window.ShowDialog(this);
             if(window.Error!=null) throw window.Error;
@@ -85,7 +91,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         command = Button("Route Start","Start",
             "Start from a pipe end and add fabricated pipe, elbows, reducers, tees, flanges and gaskets.");
         command.OnExecute += Start;
-        updateCenter=Button("Update Content Center","UpdateCenter","Optional. Save the listed EN and DIN fittings of your Content Center on this computer.");
+        updateCenter=Button("Update Content Center","UpdateCenter","Optional. Save the fittings of your Content Center on this computer, or every part in it.");
         updateCenter.OnExecute+=UpdateCenter;
         showLibrary=Button("Routing Library","Library","Optional. See the saved Content Center fittings and correct their columns.");
         showLibrary.OnExecute+=ShowLibrary;
@@ -292,7 +298,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         if(picker.ShowDialog(palette)!=Forms.DialogResult.OK || picker.Selected is not var (family,row)) return null;
         var member=CenterPicker.Retrieve(app,family.Id,row);
         current.CheckedEdge();
-        palette.DisplayMember(member);
+        palette.DisplayMember(member,picker.Warning);
         return null;
     });
 

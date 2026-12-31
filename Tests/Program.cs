@@ -105,7 +105,7 @@ internal static class Program
             ("DIN", "DIN EN 1092-1", "Plate Flange", "", "EN 1092"), ("", "", "Bogen 90° DIN11865-A", "", "DIN 11865"), ("EN", "10253-2", "Elbow", "", "EN 10253"),
             ("DIN", "EN10374", "T", "", "EN 10374"), ("ISO", "ISO 2852", "Seal", "", "ISO 2852"), ("DIN", "DIN 2852", "Union", "", null), ("JB", "JB/T 1092-1991", "O-ring", "", null),
             ("DIN", "DIN 2605", "Elbow", "EN 10253", null), ("", "", "Bogen 90 kurz", "Rohr:EN 10253-4:Bogen", "EN 10253"), ("ANSI", "ASME B16.9", "Elbow", "", null),
-            ("DIN", "DIN 110253", "Elbow", "", null), ("DIN", "DIN EN 10357", "Tube", "DIN 11865", null), ("DIN", "DIN 32676-A", "Klemmstutzen", "", "DIN 32676"), ("", "DIN EN 1514-1", "x", "", "EN 1514")
+            ("DIN", "DIN 110253", "Elbow", "", null), ("DIN", "DIN EN 10357", "Tube", "DIN 11865", null), ("DIN", "DIN 32676-A", "Klemmstutzen", "", "DIN 32676"), ("", "", "Bogen 11865 Reihe A", "", "DIN 11865"), ("", "10253", "T", "", "EN 10253"), ("", "Werksnorm 10374-2", "T", "", "EN 10374"), ("", "", "Elbow 1.10253", "", null), ("", "DIN EN 1514-1", "x", "", "EN 1514")
         }) Same(want, Rules.Standard(org, std, name, folder), std + " " + name);
         foreach (var (std, name, folder, want) in new[]
         {
@@ -175,7 +175,7 @@ internal static class Program
         ContentFamily[] Elbows(string revision) => new[] { Family("Bogen 90° EN 10253-4", "DIN", "DIN EN 10253-4", columns, elbows, revision: revision),
             Family("WB lang", "DIN", "DIN 11865", odd, new[] { new[] { "A", "53", "70" }, new[] { "B", "70", "80" } }), Family("DIN 2605 Elbow", "DIN", "DIN 2605", columns, elbows),
             Family("Elbow with schedules", "EN", "EN 10253-2", pipe, new[] { new[] { "50", "60.3", "10", "Steel" }, new[] { "50", "60.3", "80", "Steel" }, new[] { "65", "73", "STD", "Steel" }, new[] { "65", "73", "STD", "Copper" } }),
-            Family("Parker EN 10253 elbow", "EN", "EN 10253", columns, elbows, "Inventor Parker") };
+            Family("Parker EN 10253 elbow", "EN", "EN 10253", columns, elbows, "Inventor Parker"), Family("Parker elbow", "", "", columns, elbows, "Inventor Parker") };
         ContentTreeViewNode Tree(string revision) => Node("Top", "", Array.Empty<ContentFamily>(),
             Node("Tube & Pipe", "Tube & Pipe", Array.Empty<ContentFamily>(), Node("Bogen", "Tube & Pipe:Bogen", Elbows(revision))),
             Node("Flanges", "Flanges", new[] { Family("DIN EN 1092-1 Welding Neck Flange Type 11", "DIN", "DIN EN 1092-1", columns, elbows), Family("Hubbed Threaded Flange Type 13", "DIN", "DIN EN 1092-2", columns, elbows) }),
@@ -183,8 +183,8 @@ internal static class Program
         var library = new Library(root);
         Fake.Calls.Clear();
         Run(library, App(Tree("1")));
-        Same("Bogen 90° EN 10253-4|DIN 2605 Elbow|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|Hubbed Threaded Flange Type 13|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
-        foreach (var name in new[] { "Parker EN 10253 elbow" }) Check(!Fake.Calls.Contains(name + ".get_TableRows"), "Opened " + name);
+        Same("Bogen 90° EN 10253-4|DIN 2605 Elbow|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|Hubbed Threaded Flange Type 13|Parker EN 10253 elbow|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
+        foreach (var name in new[] { "Parker elbow" }) Check(!Fake.Calls.Contains(name + ".get_TableRows"), "Opened " + name);
         Check(!Fake.Calls.Any(c => c.StartsWith("Bolt") || c == "Fasteners.get_Families"), "Opened Fasteners");
         Same("1 of 4 sizes: schedule above STD; 1 of 4 sizes: contains \u201cCopper\u201d", library.Families.Single(f => f.Name == "Elbow with schedules").Warnings, "Schedules and materials");
         Same("Elbow", library.Families.Single(f => f.Name == "WB lang").Type, "Type from folder");
@@ -198,12 +198,12 @@ internal static class Program
         Run(library, App(Tree("2")));
         Same("X3", library.Families.Single(f => f.Name == "WB lang").Map.OD, "Correction");
         Check(!Fake.Calls.Contains("WB lang.get_TableRows") && Fake.Calls.Contains("Bogen 90° EN 10253-4.get_TableRows"), "Reuse");
-        Same(6, Directory.GetFiles(System.IO.Path.Combine(root, "Tables")).Length, "Old tables removed");
+        Same(7, Directory.GetFiles(System.IO.Path.Combine(root, "Tables")).Length, "Old tables removed");
         // Stopping, or a Content Center without the standards, keeps the saved library.
         using (var half = library.Update(App(Tree("3"))).GetEnumerator()) for (int i = 0; i < 8; i++) half.MoveNext();
         try { Run(library, App(Node("Top", "", Array.Empty<ContentFamily>()))); Check(false, "Empty library accepted"); } catch (InvalidOperationException) { }
         library = new Library(root);
-        Same(6, library.Families.Count, "Library kept");
+        Same(7, library.Families.Count, "Library kept");
         foreach (var f in library.Families) library.Table(f);
         Console.WriteLine("PASS corrections survive updates, unchanged families are not read again, and a stopped update keeps the old library.");
 
@@ -309,8 +309,62 @@ internal static class Program
             Run(library, app);
             Same("Kappe", library.LeftOut.Single().Name, "The choices survive an update");
             Check(library.Families.Count == 8 && !Fake.Calls.Any(c => c.EndsWith("get_TableRows")), "Unchanged families are not read again");
+
+            // Everything: other parts, skipped folders and supplier libraries, and every size.
+            var bolt = Family("M8", "ISO", "ISO 4014", new[] { ("L", "Length", "mm") }, new[] { new[] { "20" } }, "Inventor JIS");
+            var full = Node("Top", "", Array.Empty<ContentFamily>(), Node("All", "All", all), Node("Fasteners", "Fasteners", new[] { bolt }));
+            ((Fake)(object)center).Values["get_TreeViewTopNode"] = () => full;
+            library = new Library(root + " all");
+            Run(library, app);
+            Check(!library.Everything && library.Families.All(f => f.Name is not ("Pipe" or "M8")) && Of("Elbow 90°").Sizes == 2, "Normal mode");
+            library.Exclude(Of("Kappe"));
+            foreach (var _ in library.Update(app, true)) { }
+            library = new Library(root + " all");
+            Check(library.Everything && library.Families.Count == all.Length + 1 && library.LeftOut.Count == 0 && Of("Elbow 90°").Sizes == 3, "Everything: " + library.Report);
+            Check(Of("M8").Type == "" && Of("M8").Warnings.Contains("kind of fitting") && !Of("M8").Ready, "Unknown part");
+            using (var picker = new CenterPicker(library, "Elbow", 60.3, null))
+            {
+                picker.Show();
+                IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
+                var sizes = Every(picker).OfType<ListBox>().Single();
+                Check(picker.Selected!.Value.Family.Name.StartsWith("Bogen") && picker.Warning == "" && sizes.Items.Cast<object>().Any(x => x.ToString()!.Contains("not on your list")), "Picker");
+                int fits = sizes.Items.Count;
+                Check(fits < library.Families.Sum(f => f.Sizes), "Only sizes that fit");
+                Every(picker).OfType<System.Windows.Forms.CheckBox>().Single().Checked = true;
+                Same(library.Families.Sum(f => f.Sizes), sizes.Items.Count, "Every size");
+                Every(picker).OfType<System.Windows.Forms.TextBox>().Single(t => t.AccessibleName == "Search").Text = "m8 4014";
+                Check(sizes.Items.Count == 1 && sizes.Items[0].ToString()!.StartsWith("20") && picker.Warning.Contains("not recognised as elbow"), "Search");
+                Every(picker).OfType<System.Windows.Forms.TextBox>().Single(t => t.AccessibleName == "Search").Text = "";
+                if (picture != null)
+                {
+                    sizes.SelectedIndex = fits - 1;
+                    picker.Location = new System.Drawing.Point(0, 0);
+                    for (int i = 0; i < 10; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                    using var image = new System.Drawing.Bitmap(picker.Width, picker.Height);
+                    using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(0, 0, 0, 0, image.Size);
+                    image.Save(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(picture)!, "picker.png"));
+                }
+            }
+            using (var options = new UpdateOptions(library.Everything))
+            {
+                Check(options.Everything, "The option is remembered");
+                if (picture != null)
+                {
+                    options.Show();
+                    options.Location = new System.Drawing.Point(0, 0);
+                    for (int i = 0; i < 10; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                    using var image = new System.Drawing.Bitmap(options.Width, options.Height);
+                    using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(0, 0, 0, 0, image.Size);
+                    image.Save(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(picture)!, "options.png"));
+                }
+            }
+            // Without the option, the extra parts go away again and nothing is read twice.
+            Fake.Calls.Clear();
+            Run(library, app);
+            Check(!library.Everything && library.Families.All(f => f.Name is not ("Pipe" or "M8")) && Of("Elbow 90°").Sizes == 2 && library.LeftOut.Single().Name == "Bogen 30°", "Back to normal: " + library.Report);
+            Check(!Fake.Calls.Any(c => c.EndsWith("get_TableRows")), "Read again");
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
-        Console.WriteLine("PASS DN and OD decide what is saved, other differences give a warning, and Finish prefers parts without one.");
+        finally { foreach (var f in new[] { root, root + " all" }) if (Directory.Exists(f)) Directory.Delete(f, true); }
+        Console.WriteLine("PASS DN and OD decide what is saved, other differences give a warning, Finish prefers parts without one, and the option saves everything.");
     }
 }

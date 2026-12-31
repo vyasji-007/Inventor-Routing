@@ -183,6 +183,23 @@ Check(Sizes(panel).SelectedItem is Option { Row: { Standard: "EN 10253-2", Angle
         Click(panel, "Tee"); Application.DoEvents();
         Check(asked == "Tee", "Content Center request");
         center.Checked = false;
+        // The window repeats the warning of the chosen part, next to an OD mismatch.
+        string file = System.IO.Path.GetTempFileName();
+        try
+        {
+            var member = (CatalogMember)Activator.CreateInstance(typeof(CatalogMember), Any, null, new object[] { file }, null)!;
+            member.Ports.Add(new CatalogPort(default, new XYZ(0, 0, -1), 6.03, 5.45, 0, 1));
+            member.Ports.Add(new CatalogPort(new XYZ(7.6, 0, 7.6), new XYZ(1, 0, 0), 6.03, 5.45, 0, 2));
+            panel.DisplayMember(member);
+            Check(NoteOf(panel).Text.StartsWith("Rings"), "No warning");
+            panel.DisplayMember(member, "standard is not on your list; name or standard contains “Threaded”");
+            Check(NoteOf(panel).Text.StartsWith("WARNING   standard is not") && panel.Placement != null, "Warning");
+            panel.Display(Port(76.1, 72), true);
+            panel.DisplayMember(member, "standard is not on your list; name or standard contains “Threaded”");
+            Check(NoteOf(panel).Text.StartsWith("OD MISMATCH") && NoteOf(panel).Text.Contains("WARNING") && Find<Button>(panel, "Place anyway").Enabled, "Both warnings");
+            Shot(panel, folder, "warning"); Layout(panel, "Warning");
+        }
+        finally { System.IO.File.Delete(file); }
         panel.Display(Port(60.3, 54.5), false); panel.Legend(""); Shot(panel, folder, "start"); Layout(panel, "Start");
 
         // A turned pipe direction gives the same part in the model.
