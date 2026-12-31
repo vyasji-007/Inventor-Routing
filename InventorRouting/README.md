@@ -1,4 +1,4 @@
-# Routing 2.2
+# Routing 2.3
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange and Gasket. Content Center is not needed.
 
@@ -19,14 +19,17 @@
 
 ## Content Center (optional)
 
-1. **Update Content Center** saves the families of the listed standards on this computer, in `%LOCALAPPDATA%\InventorRouting\Library-v2`. Routing has no network code and no export.
+1. **Update Content Center** saves every elbow, tee, reducer, flange and gasket whose DN and OD match your table on this computer, in `%LOCALAPPDATA%\InventorRouting\Library-v2`. Routing has no network code and no export. Check **Left out** in the Routing Library to see each fitting that was not saved, with the reason. **Include selected** and **Include all shown** save it anyway, and **Leave out** does the opposite. These choices survive later updates.
+   - A different standard, material, end type or schedule only gives a warning. The family is highlighted and can still be used.
+   - Families of a listed standard are always saved, even when their sizes are not recognised.
+   - JIS, GOST and Parker libraries, Fasteners and other unrelated folders are not read.
 2. In Route Start, check **Use Content Center**. Fittings then come from the saved list. The checkbox is off at every Route Start.
 
 **Routing Library** shows the saved list and lets you correct the columns of a family.
 
 ## Replace fittings on Finish
 
-When **Replace fittings from Content Center on Finish** is checked, Finish replaces every fabricated Elbow, Tee and Reducer of the route. It is checked at every start and needs **Update Content Center** once.
+When **Replace fittings from Content Center on Finish** is checked, Finish replaces every fabricated Elbow, Tee and Reducer of the route. It is checked at every start and needs **Update Content Center** once. Parts with a warning, or of another standard, are used only when no other part is a match, and the message names them.
 
 - The size comes from the saved list, by standard and OD, then wall, angle and length. Content Center is not searched.
 - Each different size is created once. All fittings are then replaced together, and the assemblies are updated at the end.

@@ -112,13 +112,15 @@ internal static class Program
             ("DIN 11865", "Reduzier-T-Stück", "", "Tee"), ("EN 10253", "Reducing Tee", "Tees", "Tee"), ("EN 10253", "Concentric", "Tube & Pipe:Fittings:Reducers", "Reducer"),
             ("EN 10253", "Rohrbogen 90°", "", "Elbow"), ("EN 10253", "Cap", "Fittings", null), ("DIN 11864", "Flansch mit Nut für O-Ring", "", "Flange"), ("DIN 11864", "Dichtung für Flansch", "", "Gasket"),
             ("DIN 11864", "Flanschdichtung", "", "Gasket"), ("EN 1514", "Form IBC", "", "Gasket"), ("EN 1092", "Type 11 PN16", "", "Flange"), ("DIN 11853", "BF-A", "", ""), ("DIN 11865", "WB", "Aseptik", ""),
-            ("DIN 32676", "Clamp ferrule long", "", "Flange"), ("DIN 11851", "Nutmutter", "", null), ("DIN 11864", "Elbow with flange", "", null), ("DIN 11865", "Reduzierstück konzentrisch", "", "Reducer")
+            ("DIN 32676", "Clamp ferrule long", "", "Flange"), ("DIN 11851", "Nutmutter", "", null), ("DIN 11864", "Elbow with flange", "", null), ("DIN 11865", "Reduzierstück konzentrisch", "", "Reducer"),
+            ("EN 10253", "EN 10253-2 90 3D", "Fittings and Flanges", ""), ("EN 10253", "Type A", "Flansche:Bogen", "Elbow"), ("DIN 11865", "Bogen Dichtungsfrei", "", "Elbow")
         }) Same(want, Rules.Type(std, name, folder), std + " " + name);
         foreach (var (std, type, name, want) in new[]
         {
             ("EN 1092", "Flange", "Hubbed Threaded Flange Type 13", true), ("EN 1092", "Flange", "Hubbed Socket Welding Flange Type 14", true), ("DIN 11851", "Flange", "Gewindestutzen", false),
             ("EN 1092", "Flange", "DIN EN 1092-3 Copper alloy", true), ("EN 10253", "Elbow", "Forged elbow", true), ("EN 10253", "Elbow", "Flanged Elbow", true), ("EN 10253", "Tee", "Tee", false), ("EN 1092", "Flange", "Unthreaded", false)
-        }) Same(want, Rules.Unwanted(std, type, name), name);
+        }) Same(want, Rules.Unwanted(std, type, name) != null, name);
+        foreach (var (heading, want) in new[] { ("Schedule", true), ("SCH", true), ("Sch. No.", true), ("Schenkel", false), ("Schweißnaht", false) }) Same(want, Rules.IsSchedule(heading), heading);
         foreach (var (text, want) in new[] { ("5", false), ("STD", false), ("40S", false), ("SCH 80", true), ("80S", true), ("XXS", true), ("160", true), ("60", true), ("30", false) }) Same(want, Rules.HeavySchedule(text), text);
         Console.WriteLine("PASS only the listed standards, types and schedules are accepted, in English and German names.");
     }
@@ -181,12 +183,12 @@ internal static class Program
         var library = new Library(root);
         Fake.Calls.Clear();
         Run(library, App(Tree("1")));
-        Same("Bogen 90° EN 10253-4|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
-        foreach (var name in new[] { "DIN 2605 Elbow", "Hubbed Threaded Flange Type 13", "Parker EN 10253 elbow" }) Check(!Fake.Calls.Contains(name + ".get_TableRows"), "Opened " + name);
+        Same("Bogen 90° EN 10253-4|DIN 2605 Elbow|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|Hubbed Threaded Flange Type 13|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
+        foreach (var name in new[] { "Parker EN 10253 elbow" }) Check(!Fake.Calls.Contains(name + ".get_TableRows"), "Opened " + name);
         Check(!Fake.Calls.Any(c => c.StartsWith("Bolt") || c == "Fasteners.get_Families"), "Opened Fasteners");
-        Same(2, library.Families.Single(f => f.Name == "Elbow with schedules").Sizes, "Schedules and materials");
+        Same("1 of 4 sizes: schedule above STD; 1 of 4 sizes: contains \u201cCopper\u201d", library.Families.Single(f => f.Name == "Elbow with schedules").Warnings, "Schedules and materials");
         Same("Elbow", library.Families.Single(f => f.Name == "WB lang").Type, "Type from folder");
-        Console.WriteLine("PASS other standards, threaded parts and Fasteners are skipped before their size tables are opened.");
+        Console.WriteLine("PASS supplier libraries and Fasteners are skipped before their size tables are opened.");
 
         // A correction survives a second update, and unchanged families are not read again.
         var odd1 = library.Families.Single(f => f.Name == "WB lang");
@@ -196,12 +198,12 @@ internal static class Program
         Run(library, App(Tree("2")));
         Same("X3", library.Families.Single(f => f.Name == "WB lang").Map.OD, "Correction");
         Check(!Fake.Calls.Contains("WB lang.get_TableRows") && Fake.Calls.Contains("Bogen 90° EN 10253-4.get_TableRows"), "Reuse");
-        Same(4, Directory.GetFiles(System.IO.Path.Combine(root, "Tables")).Length, "Old tables removed");
+        Same(6, Directory.GetFiles(System.IO.Path.Combine(root, "Tables")).Length, "Old tables removed");
         // Stopping, or a Content Center without the standards, keeps the saved library.
         using (var half = library.Update(App(Tree("3"))).GetEnumerator()) for (int i = 0; i < 8; i++) half.MoveNext();
         try { Run(library, App(Node("Top", "", Array.Empty<ContentFamily>()))); Check(false, "Empty library accepted"); } catch (InvalidOperationException) { }
         library = new Library(root);
-        Same(4, library.Families.Count, "Library kept");
+        Same(6, library.Families.Count, "Library kept");
         foreach (var f in library.Families) library.Table(f);
         Console.WriteLine("PASS corrections survive updates, unchanged families are not read again, and a stopped update keeps the old library.");
 
@@ -221,8 +223,9 @@ internal static class Program
         var od = Every(window).OfType<System.Windows.Forms.ComboBox>().Single(b => b.AccessibleName == "Pipe OD");
         od.SelectedItem = od.Items.OfType<Column>().Single(c => c.Key == "X2");
         Same("53", (string)sizes.Rows[0].Cells[1].Value, "Preview");
-        Every(window).OfType<System.Windows.Forms.Button>().Single().PerformClick();
+        Every(window).OfType<System.Windows.Forms.Button>().Single(b => b.Text == "Save correction").PerformClick();
         Same("Ready", (string)list.CurrentRow!.Cells[0].Value, "Saved correction");
+        LeftOutTest(root + " c", picture);
         list.CurrentCell = list.Rows[0].Cells[0];
         System.Windows.Forms.Application.DoEvents();
         if (picture != null)
@@ -234,5 +237,80 @@ internal static class Program
             image.Save(picture);
         }
         Console.WriteLine("PASS the library window shows sizes and saves a column correction.");
+    }
+
+    // DN and OD decide what is saved. Everything else is only a warning, and the user has the last word.
+    private static void LeftOutTest(string root, string? picture)
+    {
+        var columns = new[] { ("DN", "DN", ""), ("OD", "Outside Diameter", "mm"), ("S", "Schenkel", "mm"), ("NOTE", "Note", "") };
+        string[][] rows = { new[] { "50", "60.3", "60", "" }, new[] { "80", "88.9", "160", "" } }, mixed = { new[] { "50", "60.3", "60", "" }, new[] { "50", "60.5", "60", "" }, new[] { "80", "88.9", "160", "Copper" } }, wrong = { new[] { "50", "61.5", "60", "" } };
+        ContentFamily Make(string name, string standard, string[][]? sizes = null) => Family(name, "DIN", standard, columns, sizes ?? rows);
+        ContentFamily[] all = { Make("Bogen 90°", "DIN EN 10253-2"), Make("Bogen 45°", "DIN EN 10374"), Make("Bogen mit Flansch", "DIN EN 10253-2"), Make("Forged Tee", "DIN EN 10253-2"), Make("Kappe", "DIN 11865"),
+            Make("Elbow 90°", "ASME B16.9", mixed), Make("Tee", "", rows), Make("Bogen 30°", "JIS B 2312", wrong), Make("Pipe", "ASME B36.10"), Make("Bogen 60°", "DIN EN 10253-4", wrong) };
+        foreach (var f in all) ((Fake)(object)f).Values["get_Description"] = () => "Zum Schweißen, auch mit Gewinde, forged, Kupfer";
+        var top = Node("Top", "", Array.Empty<ContentFamily>(), Node("Flansche und Gewindeteile", "Flansche und Gewindeteile", all));
+        Family include = null!;
+        var center = Fake.Make<ContentCenter>("Center", ("TreeViewTopNode", () => top));
+        ((Fake)(object)center).Values["GetContentObject"] = () => all.Single(f => f.ContentIdentifier == include.Id);
+        var app = Fake.Make<Inventor.Application>("App", ("ContentCenter", () => center));
+        try
+        {
+            var library = new Library(root);
+            Run(library, app);
+            Family Of(string name) => library.Families.Single(f => f.Name == name);
+            Same(8, library.Families.Count, "Saved");
+            Check(Of("Bogen 90°").Warnings == "" && Of("Bogen 45°").Status == "Ready", "Folder and description give no warning");
+            Check(Of("Bogen mit Flansch").Warnings.Contains("Flansch") && Of("Bogen mit Flansch").Ready && Of("Forged Tee").Warnings.Contains("Forged"), "Name warnings");
+            Same("Choose type", Of("Kappe").Status, "Unknown kind");
+            Check(Of("Elbow 90°").Standard == "ASME B16.9" && Of("Elbow 90°").Sizes == 2 && Of("Elbow 90°").Warnings.Contains("not on your list") && Of("Elbow 90°").Warnings.Contains("Copper"), "Other standard: " + Of("Elbow 90°"));
+            Check(Of("Tee").Warnings.Contains("no standard") && Of("Bogen 60°").Warnings.Contains("no DN and OD"), "More warnings");
+            Same("Bogen 30°", library.LeftOut.Single().Name, "Left out");
+            Check(library.LeftOut[0].Reason.Contains("DN and OD") && library.Report.ToString().Contains("Saved: 8, with a warning: 6. Left out: 1."), "Report: " + library.Report);
+            Check(!library.Report.ToString().Contains("Bogen"), "No names in the report");
+
+            // A part without a warning always comes first. Others are used only when nothing else fits, and say why.
+            var at90 = new Want("Elbow", 60.3, 60.3, 2, 90, false, new[] { "EN 10253-2" }, new[] { new[] { 60d } });
+            var found = Matcher.Rank(library, at90);
+            Check(found[0].Family.Name == "Bogen 90°" && found[0].Warning == "" && found.Skip(1).All(c => c.Warning.Length > 0), "Order");
+            library.Exclude(Of("Bogen 90°"));
+            library.Exclude(Of("Bogen mit Flansch"));
+            found = Matcher.Rank(library, at90);
+            Check(found.Length > 0 && found[0].Family.Name == "Elbow 90°" && found[0].Warning.Contains("not on your list"), "Second choice");
+
+            void Include(IWin32Window owner, IReadOnlyList<Family> chosen)
+            {
+                foreach (var one in chosen) { include = one; foreach (var _ in library.Include(app, new[] { one })) { } }
+            }
+            using (var window = new LibraryWindow(library, library.Report.ToString(), Include))
+            {
+                window.Show();
+                System.Windows.Forms.Application.DoEvents();
+                IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
+                var list = Every(window).OfType<DataGridView>().Single(g => g.Columns.Contains("Family"));
+                Same(6, list.Rows.Count, "Rows");
+                if (picture != null)
+                {
+                    window.Location = new System.Drawing.Point(0, 0);
+                    for (int i = 0; i < 10; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                    using var image = new System.Drawing.Bitmap(window.Width, window.Height);
+                    using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(0, 0, 0, 0, image.Size);
+                    image.Save(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(picture)!, "warnings.png"));
+                }
+                var left = Every(window).OfType<System.Windows.Forms.CheckBox>().Single(b => b.AccessibleName == "Left out");
+                left.Checked = true;
+                Same(3, list.Rows.Count, "Left out rows");
+                Every(window).OfType<System.Windows.Forms.Button>().Single(b => b.Text == "Include all shown").PerformClick();
+                Check(library.LeftOut.Count == 0 && !left.Checked, "Include all");
+            }
+            library = new Library(root);
+            Same(9, library.Families.Count, "Included families are saved");
+            library.Exclude(Of("Kappe"));
+            Fake.Calls.Clear();
+            Run(library, app);
+            Same("Kappe", library.LeftOut.Single().Name, "The choices survive an update");
+            Check(library.Families.Count == 8 && !Fake.Calls.Any(c => c.EndsWith("get_TableRows")), "Unchanged families are not read again");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        Console.WriteLine("PASS DN and OD decide what is saved, other differences give a warning, and Finish prefers parts without one.");
     }
 }

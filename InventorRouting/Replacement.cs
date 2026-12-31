@@ -61,7 +61,7 @@ public sealed partial class Server
         if (!library.Families.Any(f => f.Ready && Replaceable.Contains(f.Type)))
         {
             if (route.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Any(o => Replaceable.Contains(Kind(o))))
-                app.StatusBarText = "Fittings stay fabricated. No Content Center elbow, tee or reducer of your standards is saved on this computer.";
+                app.StatusBarText = "Fittings stay fabricated. No Content Center elbow, tee or reducer is saved on this computer.";
             return false;
         }
         using (var window = new UpdateWindow(ReplaceSteps(top, route, library, report), "Replace fittings"))
@@ -118,6 +118,7 @@ public sealed partial class Server
                     used = true;
                 }
                 if (!shape && !used) problem ??= "the Content Center parts with this OD have another shape";
+                if (used && choice.Warning.Length > 0) report.Notes.Add($"{group[0].Want}: used {choice.Family.Name} ({choice.Warning})");
                 if (used && choice.Wall is double wall && Math.Abs(wall - group[0].Want.Wall) > .15)
                     report.Notes.Add($"{group[0].Want}: wall {wall:0.##} mm instead of {group[0].Want.Wall:0.##} mm");
             }

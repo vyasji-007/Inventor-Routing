@@ -58,6 +58,9 @@ internal static class Sizes
     internal static bool IsDN(int dn) => byDN.ContainsKey(dn);
     internal static bool Fits(int dn, double od) => byDN.TryGetValue(dn, out var pipe) && pipe.OD.Any(d => Math.Abs(d - od) <= Tolerance);
     internal static bool Known(double od) => All.Any(p => p.OD.Any(d => Math.Abs(d - od) <= Tolerance)) || Series.Any(d => Math.Abs(d - od) <= Tolerance);
+    // The rule for saving a size: a known DN with the OD that belongs to it. Gaskets often list only the DN.
+    internal static bool Matches(FittingSize size, bool named, string type) => size.OD is double od ?
+        named ? size.DN is int dn && Fits(dn, od) : Known(od) : type == "Gasket" && named && size.DN != null;
     // Only when a single DN has this OD.
     internal static int? DN(double od)
     {

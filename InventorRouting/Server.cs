@@ -53,14 +53,22 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private void ShowLibrary(NameValueMap context) => WhileIdle(()=>
     {
-        if(Saved().Families.Count==0) throw new InvalidOperationException("Nothing is saved from Content Center yet. Click Update Content Center first. Fabricated fittings do not need it.");
+        if(Saved().Families.Count+Saved().LeftOut.Count==0) throw new InvalidOperationException("Nothing is saved from Content Center yet. Click Update Content Center first. Fabricated fittings do not need it.");
         ShowSaved("");
     });
 
     private void ShowSaved(string notice)
     {
-        using var window=new LibraryWindow(Saved(),notice);
+        using var window=new LibraryWindow(Saved(),notice,Include);
         window.ShowDialog(this);
+    }
+
+    // Only when the user asks for it in the library window. Reads just the chosen families.
+    private void Include(Forms.IWin32Window owner,System.Collections.Generic.IReadOnlyList<Family> families)
+    {
+        using var window=new UpdateWindow(Saved().Include(app,families),"Include families");
+        window.ShowDialog(owner);
+        if(window.Error!=null) throw window.Error;
     }
 
     private void WhileIdle(Action work)

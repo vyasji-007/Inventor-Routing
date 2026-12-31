@@ -17,7 +17,7 @@ internal sealed record Want(string Type, double OD, double OD2, double Wall, dou
     public override string ToString() => $"{Type} OD {N(OD)}{(Math.Abs(OD - OD2) > .1 ? " / " + N(OD2) : "")}{(Type == "Elbow" ? $", {N(Angle)}°" : "")}{(Standards.Length > 0 ? ", " + string.Join(" or ", Standards) : "")}";
 }
 
-internal sealed record Candidate(Family Family, string Row, double? Wall);
+internal sealed record Candidate(Family Family, string Row, double? Wall, string Warning = "");
 
 // Ranks the saved sizes. It reads only the saved list, never Content Center.
 internal static class Matcher
@@ -35,10 +35,11 @@ internal static class Matcher
 
     internal static Candidate[] Rank(Library library, Want want)
     {
-        var result = new List<(Candidate Item, double Part, double Wall, int Angle, int Size)>();
+        var result = new List<(Candidate Item, int Level, double Part, double Wall, int Angle, int Size)>();
         foreach (var family in library.Families.Where(f => f.Ready && f.Type == want.Type))
         {
-            if (want.Standards.Length > 0 && !want.Standards.Any(s => s.StartsWith(family.Standard, StringComparison.Ordinal))) continue;
+            // Another standard or a warning is only a second choice. It never comes before a part without one.
+            bool same = want.Standards.Length == 0 || want.Standards.Any(s => s.StartsWith(family.Standard, StringComparison.Ordinal));
             if (want.Type == "Reducer" && (want.Eccentric ? Even : Off).IsMatch(family.Name)) continue;
             double? named = want.Type == "Elbow" ? AngleOf(family.Name) : null;
             if (named is double a && Math.Abs(a - want.Angle) > .1) continue;
@@ -59,10 +60,12 @@ internal static class Matcher
                 var values = row.Values.Select((v, i) => Columns.Millimetres(v, table.Columns[i].Units)).OfType<double>().ToArray();
                 int missing = want.Sizes.Count(group => !group.Any(s => values.Any(v => Math.Abs(v - s) <= SameSize)));
                 double wall = size.Wall is double w ? Math.Round(Math.Abs(w - want.Wall), 1) : .5;
-                result.Add((new Candidate(family, row.Id, size.Wall), part, wall, angle == null && want.Type == "Elbow" ? 1 : 0, missing));
+                string warning = string.Join("; ", new[] { same || !Rules.Listed(family.Standard) ? "" : "standard is " + family.Standard, family.Warning, Rules.SizeWarning(table, row) ?? "" }.Where(w => w.Length > 0));
+                int level = family.Warning.Length > 0 ? 2 : warning.Length > 0 ? 1 : 0;
+                result.Add((new Candidate(family, row.Id, size.Wall, warning), level, part, wall, angle == null && want.Type == "Elbow" ? 1 : 0, missing));
             }
         }
-        return result.OrderBy(r => r.Part).ThenBy(r => r.Wall).ThenBy(r => r.Angle).ThenBy(r => r.Size).Select(r => r.Item).ToArray();
+        return result.OrderBy(r => r.Level).ThenBy(r => r.Part).ThenBy(r => r.Wall).ThenBy(r => r.Angle).ThenBy(r => r.Size).Select(r => r.Item).ToArray();
     }
 }
 

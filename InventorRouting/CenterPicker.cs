@@ -18,7 +18,7 @@ internal sealed class CenterPicker : Form
             static string N(double? v) => v?.ToString("0.###") ?? "";
             string two = Size.DN2 != null || Size.OD2 != null ? $" × {(Size.DN2 != null ? "DN " + Size.DN2 : "OD " + N(Size.OD2))}" : "";
             return $"{(Size.DN != null ? "DN " + Size.DN : "OD " + N(Size.OD))}{two}" + (Size.Wall != null ? $"  ·  Wall {N(Size.Wall)}" : "") +
-                (Size.Schedule.Length > 0 ? "  ·  Sch " + Size.Schedule : "") + $"  ·  {Family.Standard}  ·  {Family.Name}";
+                (Size.Schedule.Length > 0 ? "  ·  Sch " + Size.Schedule : "") + $"  ·  {Family.Standard}  ·  {Family.Name}" + (Family.Warnings.Length > 0 ? "  ·  ⚠ " + Family.Warnings : "");
         }
     }
     private readonly List<Line> lines = new();
@@ -72,7 +72,7 @@ internal sealed class CenterPicker : Form
     {
         list.Items.Clear();
         list.Items.AddRange(lines.Where(l => standard.SelectedIndex == 0 || l.Family.Standard == (string)standard.SelectedItem!)
-            .OrderBy(l => l.Turned).ThenBy(l => l.Family.Standard).ThenBy(l => l.Size.DN2).ToArray());
+            .OrderBy(l => l.Turned).ThenBy(l => l.Family.Warning.Length > 0).ThenBy(l => l.Family.Standard).ThenBy(l => l.Size.DN2).ToArray());
         if (list.Items.Count > 0) list.SelectedIndex = 0;
     }
 

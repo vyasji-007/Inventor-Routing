@@ -1,8 +1,15 @@
-# Routing 2.2
+# Routing 2.3
 
 C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange and Gasket. Content Center is optional.
 
-[Installation ZIP](Release/Routing%202.2.zip) · [SHA-256](Release/Routing%202.2.zip.sha256) · [Instructions and limitations](InventorRouting/README.md)
+[Installation ZIP](Release/Routing%202.3.zip) · [SHA-256](Release/Routing%202.3.zip.sha256) · [Instructions and limitations](InventorRouting/README.md)
+
+## New in 2.3
+
+- **Update Content Center** saves elbows, tees, reducers, flanges and gaskets whose DN and OD match the table. Families of the listed standards are always saved.
+- A different standard, material, end type or schedule only gives a warning. The Routing Library highlights these families.
+- **Left out** shows what was not saved and why, and can include it.
+- Finish uses a part with a warning only when no other part is a match, and names it.
 
 ## New in 2.2
 
@@ -22,11 +29,12 @@ C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe
 - Type over any value, or choose **Custom dimension**, to use your own size.
 - Fabricated Tee with ports 1, 2 and 3, elbows with straight ends, Flange and Gasket.
 - **Use Content Center** is a checkbox that is off by default. It works from a list that **Update Content Center** saves on your computer.
-- Only these standards are used: DIN 11865, EN 10253 and EN 10374 for elbows, tees and reducers. DIN 11864, EN 1092, DIN 32676, EN 1514, DIN 11851 and DIN 11853 for flanges and gaskets. ISO 2852 for gaskets only.
+- These standards are preferred: DIN 11865, EN 10253 and EN 10374 for elbows, tees and reducers. DIN 11864, EN 1092, DIN 32676, EN 1514, DIN 11851 and DIN 11853 for flanges and gaskets. ISO 2852 for gaskets only.
 - The Finish replacement of 1.4 and 1.5 was removed. Version 2.2 has a new one.
 
 ## Earlier releases
 
+- [Routing 2.2](Release/Routing%202.2.zip) · [Source](https://github.com/vyasji-007/Inventor-Routing/tree/ebf6d8f)
 - [Routing 2.1](Release/Routing%202.1.zip) · [Source](https://github.com/vyasji-007/Inventor-Routing/tree/0df7984)
 - [Routing 2.0](Release/Routing%202.0.zip) · [Source](https://github.com/vyasji-007/Inventor-Routing/tree/7b5ebd6)
 - [Routing 1.5.1](Release/Routing%201.5.1.zip) · [Source](https://github.com/vyasji-007/Inventor-Routing/tree/6a02d3478c71c8074febd8bfef7c06b0feff0420)
@@ -43,7 +51,7 @@ C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe
 
 ## Compatibility and security
 
-Routing 2.2 uses the Inventor 2026 API and targets .NET 8 on Windows x64. Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Replacing fittings on Finish, Continue Route, the new Insert Inline positions, branched Reroute From, Flange, Gasket and the Content Center option were checked offline only. Inventor 2027 is untested.
+Routing 2.3 uses the Inventor 2026 API and targets .NET 8 on Windows x64. Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Replacing fittings on Finish, Continue Route, the new Insert Inline positions, branched Reroute From, Flange, Gasket and the Content Center option were checked offline only. Inventor 2027 is untested.
 
 The package is unsigned. Verify the ZIP against the SHA-256 file. The add-in has no network code. Use trusted CAD files, templates and libraries, and do not place untrusted DLLs in the add-in folder.
 

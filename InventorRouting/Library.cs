@@ -9,17 +9,22 @@ using App = Inventor.Application;
 namespace Routing;
 
 internal sealed record Family(string Id, string Library, string Folder, string Type, string Standard, string Name, string Revision,
-    ColumnMap Map, int Sizes, string Table, bool Custom = false, bool ByUser = false)
+    ColumnMap Map, int Sizes, string Table, bool Custom = false, bool ByUser = false,
+    string Reason = "", string Choice = "", int Filter = 0, string Warning = "", string SizeNote = "")
 {
+    // Choice is "in" or "out" when the user decided, and empty when the rules did. Filter is the rule version that read the sizes.
+    // Warning is about the whole family and SizeNote about some of its sizes. Neither keeps the family from being used.
+    internal const int Current = 2;
+    internal string Warnings => string.Join("; ", new[] { Warning, SizeNote }.Where(w => w.Length > 0));
     internal bool Ready => !Custom && Columns.Complete(Map, Type, Name);
-    internal string Status => Custom ? "Needs typed values" : Type.Length == 0 ? "Choose type" : Ready ? "Ready" : "Choose columns";
+    internal string Status => Custom ? "Needs typed values" : Type.Length == 0 ? "Choose type" : Ready ? Warnings.Length > 0 ? "Warning" : "Ready" : "Choose columns";
 }
 
-// The families of the listed standards, saved once from the Content Center of this computer.
+// The families whose DN and OD match, saved once from the Content Center of this computer.
 // Everything stays in the user's local profile. Routing has no network code and no export.
 internal sealed class Library
 {
-    private sealed record Data(int Schema, DateTime Updated, Family[] Families);
+    private sealed record Data(int Schema, DateTime Updated, Family[] Families, Family[]? Left = null);
     private const int Schema = 1;
     private readonly string root;
     private Data? data;
@@ -27,6 +32,8 @@ internal sealed class Library
     private string TableFile(string table) => Path.Combine(root, "Tables", table + ".json");
     internal static string DefaultFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InventorRouting", "Library-v2");
     internal IReadOnlyList<Family> Families => data?.Families ?? Array.Empty<Family>();
+    // Fittings whose DN and OD do not match, or that the user left out. Their sizes are not saved.
+    internal IReadOnlyList<Family> LeftOut => data?.Left ?? Array.Empty<Family>();
     internal DateTime? Updated => data?.Updated;
     internal ScanReport Report { get; private set; } = new();
 
@@ -50,7 +57,7 @@ internal sealed class Library
     // Corrections made by the user stay in place after later updates.
     internal Family Correct(Family family, string type, ColumnMap map)
     {
-        var next = family with { Type = type, Map = map, ByUser = true };
+        var next = Describe(family with { Type = type, Map = map, ByUser = true }, Table(family));
         Save(data! with { Families = data!.Families.Select(f => f.Id == family.Id ? next : f).ToArray() });
         return next;
     }
@@ -61,7 +68,42 @@ internal sealed class Library
         data = next;
     }
 
-    // Reads names first and opens the size table of matching families only.
+    private static Family[] Sort(IEnumerable<Family> families) =>
+        families.OrderBy(f => Array.IndexOf(Rules.Types, f.Type)).ThenBy(f => f.Standard).ThenBy(f => f.Name).ToArray();
+
+    // Reads the sizes of families that were left out, without another scan. The choice survives later updates.
+    internal IEnumerable<string> Include(App app, IReadOnlyList<Family> chosen)
+    {
+        var added = new List<Family>();
+        Failures = 0;
+        foreach (var family in chosen)
+        {
+            yield return $"Reading sizes\n\nFamily {added.Count + Failures + 1:N0} of {chosen.Count:N0}\n{family.Name}";
+            try
+            {
+                if (app.ContentCenter.GetContentObject(family.Id) is not Inventor.ContentFamily source) throw new IOException("The family is not in this Content Center.");
+                var entry = family with { Reason = "", Choice = "in", Filter = Family.Current };
+                var table = ReadTable(source);
+                if (table.Rows.Length == 0) throw new IOException("The family has no sizes.");
+                string name = Guid.NewGuid().ToString("N");
+                Write(TableFile(name), table);
+                added.Add(Describe(entry with { Map = Columns.Guess(table, entry.Type), Table = name }, table));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { Failures++; Trace.WriteLine(ex.Message); }
+        }
+        if (added.Count == 0) yield break;
+        var ids = added.Select(f => f.Id).ToHashSet();
+        Save(data! with { Families = Sort(Families.Where(f => !ids.Contains(f.Id)).Concat(added)), Left = LeftOut.Where(f => !ids.Contains(f.Id)).ToArray() });
+    }
+    internal int Failures { get; private set; }
+
+    internal void Exclude(Family family) => Save(data! with
+    {
+        Families = Families.Where(f => f.Id != family.Id).ToArray(),
+        Left = Sort(LeftOut.Append(family with { Reason = "left out by you", Choice = "out", Map = new ColumnMap(), Sizes = 0, Table = "" }))
+    });
+
+    // Reads names first and opens the size tables of elbows, tees, reducers, flanges and gaskets only.
     // The previous library stays in use until the whole update has finished.
     internal IEnumerable<string> Update(App app)
     {
@@ -69,107 +111,137 @@ internal sealed class Library
         var clock = Stopwatch.StartNew();
         var found = new List<(Inventor.ContentFamily Source, Family Entry)>();
         var seen = new HashSet<string>();
+        var left = new List<Family>();
+        var old = Families.Concat(LeftOut).GroupBy(f => f.Id).ToDictionary(g => g.Key, g => g.First());
         var pending = new Stack<Inventor.ContentTreeViewNode>();
         pending.Push(app.ContentCenter.TreeViewTopNode);
         while (pending.Count > 0)
         {
             var node = pending.Pop();
             string folder = node.FullTreeViewPath ?? "";
-            yield return $"Step 1 of 2: finding your standards\n\n{found.Count:N0} families found\n{folder}";
+            yield return $"Step 1 of 2: finding fittings\n\n{found.Count:N0} families found\n{folder}";
             foreach (Inventor.ContentTreeViewNode child in node.ChildNodes)
                 if (!Rules.SkipFolder(child.DisplayName ?? "", child.InternalName)) pending.Push(child);
             foreach (Inventor.ContentFamily family in node.Families)
             {
                 report.Looked++;
                 Family? entry = null;
-                try { entry = Match(family, folder, report); }
+                try { entry = Match(family, folder); }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { report.Failed++; Trace.WriteLine(ex.Message); }
-                if (entry != null && seen.Add(entry.Id)) found.Add((family, entry));
-                if (report.Looked % 20 == 0) yield return $"Step 1 of 2: finding your standards\n\n{found.Count:N0} families found\n{folder}";
+                if (entry != null && seen.Add(entry.Id))
+                {
+                    if (old.TryGetValue(entry.Id, out var chosen) && chosen.Choice.Length > 0) entry = entry with { Choice = chosen.Choice, Reason = chosen.Choice == "in" ? "" : chosen.Reason };
+                    if (entry.Reason.Length > 0) left.Add(entry); else found.Add((family, entry));
+                }
+                if (report.Looked % 20 == 0) yield return $"Step 1 of 2: finding fittings\n\n{found.Count:N0} families found\n{folder}";
             }
         }
         report.FindTime = clock.Elapsed;
-        if (found.Count == 0)
+        if (found.Count + left.Count == 0)
         {
             Report = report;
-            throw new InvalidOperationException("No family with your listed standards was found, so nothing was saved" +
+            throw new InvalidOperationException("No elbow, tee, reducer, flange or gasket was found, so nothing was saved" +
                 (Families.Count > 0 ? " and the previous library was kept" : "") + ".\n\n" + report.Counts +
                 "\n\nCheck that the active project uses the right Content Center libraries.");
         }
 
-        var old = Families.GroupBy(f => f.Id).ToDictionary(g => g.Key, g => g.First());
         var done = new List<Family>();
         for (int i = 0; i < found.Count; i++)
         {
             var (source, entry) = found[i];
             yield return $"Step 2 of 2: saving sizes\n\nFamily {i + 1:N0} of {found.Count:N0}\n{entry.Name}";
             old.TryGetValue(entry.Id, out var before);
-            string type = before?.ByUser == true && Rules.Allowed(entry.Standard).Contains(before.Type) ? before.Type : entry.Type;
-            if (before != null && entry.Revision.Length > 0 && before.Revision == entry.Revision && File.Exists(TableFile(before.Table)))
+            string type = before?.ByUser == true ? before.Type : entry.Type;
+            bool unchanged = before != null && entry.Revision.Length > 0 && before.Revision == entry.Revision && before.Filter == Family.Current;
+            if (unchanged && before!.Table.Length == 0 && before.Reason.Length > 0 && entry.Choice.Length == 0)
             {
-                var same = entry with { Type = type, Map = before.Map, Sizes = before.Sizes, Table = before.Table, ByUser = before.ByUser };
+                left.Add(entry with { Reason = before.Reason, Filter = Family.Current });
+                report.Reused++;
+                continue;
+            }
+            if (unchanged && File.Exists(TableFile(before!.Table)))
+            {
+                var same = entry with { Type = type, Map = before.Map, Sizes = before.Sizes, Table = before.Table, ByUser = before.ByUser, Filter = Family.Current };
                 // Column detection improves between versions, so repeat it from the saved table unless the user chose the columns.
-                done.Add(!before.ByUser ? same with { Map = Columns.Guess(Table(before), type) } : same);
+                done.Add(Describe(!before.ByUser ? same with { Map = Columns.Guess(Table(before), type) } : same, Table(before)));
                 report.Reused++;
                 continue;
             }
             Family? result = null;
             try
             {
-                var (table, skipped) = ReadTable(source, entry);
-                report.SkippedSizes += skipped;
+                var table = ReadTable(source);
+                int all = table.Rows.Length;
+                // Families of a listed standard, and those the user included, keep every size. Others keep the sizes that match.
+                if (!Rules.Listed(entry.Standard) && entry.Choice != "in")
+                {
+                    var map = before?.ByUser == true ? before.Map : Columns.Guess(table, type);
+                    table = table with { Rows = table.Rows.Zip(Columns.Read(table, map, type)).Where(x => Sizes.Matches(x.Second, map.DN.Length > 0, type)).Select(x => x.First).ToArray() };
+                    if (table.Rows.Length > 0) report.SkippedSizes += all - table.Rows.Length;
+                }
                 if (table.Rows.Length > 0)
                 {
                     string name = Guid.NewGuid().ToString("N");
                     Write(TableFile(name), table);
                     var keys = new HashSet<string>(table.Columns.Select(c => c.Key));
                     bool keep = before?.ByUser == true && before.Map.Used.All(keys.Contains);
-                    result = entry with { Type = type, Map = keep ? before!.Map : Columns.Guess(table, type), Sizes = table.Rows.Length, Table = name, ByUser = keep };
+                    result = Describe(entry with { Type = type, Map = keep ? before!.Map : Columns.Guess(table, type), Table = name, ByUser = keep, Filter = Family.Current }, table);
                 }
-                else report.Unwanted++;
+                else left.Add(entry with { Reason = all > 0 ? "no DN and OD match your table" : "it has no sizes", Filter = Family.Current });
             }
             catch (Exception ex) when (ex is not OutOfMemoryException) { report.Failed++; Trace.WriteLine(ex.Message); }
             if (result != null) done.Add(result);
         }
-        if (done.Count == 0) throw new InvalidOperationException("The sizes of the matching families could not be read, so nothing was saved.");
-        Save(new Data(Schema, DateTime.Now, done.OrderBy(f => Array.IndexOf(Rules.Types, f.Type)).ThenBy(f => f.Standard).ThenBy(f => f.Name).ToArray()));
+        if (done.Count + left.Count == 0) throw new InvalidOperationException("The sizes of the matching families could not be read, so nothing was saved.");
+        Save(new Data(Schema, DateTime.Now, Sort(done), Sort(left)));
         Clean();
+        report.Unwanted = left.Count;
+        report.Saved = done.Count;
+        report.Warned = done.Count(f => f.Warnings.Length > 0);
         report.Time = clock.Elapsed;
         Report = report;
     }
 
-    private static Family? Match(Inventor.ContentFamily family, string folder, ScanReport report)
+    private static Family? Match(Inventor.ContentFamily family, string folder)
     {
         string library = family.LibraryName ?? "";
         if (Rules.SkipLibrary(library)) return null;
         string name = family.DisplayName ?? "", standard = family.Standard ?? "", organization = family.StandardOrganization ?? "";
         string? listed = Rules.Standard(organization, standard, name, folder);
-        if (listed == null) return null;
-        string? type = Rules.Type(listed, name, folder);
-        if (type == null || Rules.Unwanted(listed, type, string.Join(" | ", name, standard, folder, family.Description ?? "")))
+        string? type = listed != null ? Rules.Type(listed, name, folder) : null;
+        var warnings = new List<string>();
+        if (listed == null) warnings.Add(standard.Length > 0 ? "standard is not on your list" : "no standard is given");
+        if (type == null)
         {
-            report.Unwanted++;
-            return null;
+            type = Rules.AnyType(name, folder);
+            // Pipes, bolts and other parts of other standards are no fittings.
+            if (listed == null && type == null) return null;
+            if (listed != null) warnings.Add(type == null ? "its name does not say what kind of fitting it is" : $"{listed} has no {type.ToLowerInvariant()} in your list");
         }
-        return new Family(family.ContentIdentifier, library, folder, type, listed, name, family.RevisionId ?? "", new ColumnMap(), 0, "", family.IsCustom);
+        if (Rules.Unwanted(listed ?? "", type ?? "", name + " | " + standard) is string word) warnings.Add($"name or standard contains \u201c{word}\u201d");
+        return new Family(family.ContentIdentifier, library, folder, type ?? Rules.Unclear, listed ?? (standard.Trim().Length > 0 ? standard.Trim() : "Not given"), name, family.RevisionId ?? "", new ColumnMap(), 0, "", family.IsCustom, Warning: string.Join("; ", warnings));
     }
 
-    private static (SizeTable, int) ReadTable(Inventor.ContentFamily family, Family entry)
+    // Counts the sizes that need a look.
+    private static Family Describe(Family family, SizeTable table)
+    {
+        var notes = table.Rows.Select(r => Rules.SizeWarning(table, r)).OfType<string>().GroupBy(w => w).Select(g => $"{g.Count():N0} of {table.Rows.Length:N0} sizes: {g.Key}").ToList();
+        if (!Columns.Read(table, family.Map, family.Type).Any(s => Sizes.Matches(s, family.Map.DN.Length > 0, family.Type))) notes.Insert(0, "no DN and OD match your table");
+        return family with { Sizes = table.Rows.Length, SizeNote = string.Join("; ", notes) };
+    }
+
+    private static SizeTable ReadTable(Inventor.ContentFamily family)
     {
         var columns = family.TableColumns.Cast<Inventor.ContentTableColumn>()
             .Select(c => new Column(c.InternalName, c.DisplayHeading ?? "", Convert.ToString(c.Units) ?? "")).ToArray();
         var rows = new List<SizeRow>();
-        int skipped = 0;
-        bool Schedule(int i) => columns[i].Heading.StartsWith("sch", StringComparison.OrdinalIgnoreCase) || columns[i].Key.StartsWith("sch", StringComparison.OrdinalIgnoreCase);
-        var schedules = Enumerable.Range(0, columns.Length).Where(Schedule).ToArray();
         foreach (Inventor.ContentTableRow row in family.TableRows)
         {
             if (row.IsSuppressed) continue;
             var values = columns.Select(c => row[c.Key].Value ?? "").ToArray();
-            if (values.Any(v => Rules.UnwantedText(entry.Standard, v)) || schedules.Any(i => Rules.HeavySchedule(values[i]))) { skipped++; continue; }
             rows.Add(new SizeRow(row.ContentIdentifier, values));
         }
-        return (new SizeTable(columns, rows.ToArray()), skipped);
+        return new SizeTable(columns, rows.ToArray());
     }
 
     private void Clean()
@@ -206,9 +278,9 @@ internal sealed class Library
 // Counts only, with no family names or sizes.
 internal sealed class ScanReport
 {
-    internal int Looked, Unwanted, Failed, Reused, SkippedSizes;
+    internal int Looked, Saved, Warned, Unwanted, Failed, Reused, SkippedSizes;
     internal TimeSpan FindTime, Time;
-    internal string Counts => $"Families looked at: {Looked:N0}. Left out by your rules: {Unwanted:N0}. Could not be read: {Failed:N0}.";
+    internal string Counts => $"Families looked at: {Looked:N0}. Saved: {Saved:N0}, with a warning: {Warned:N0}. Left out: {Unwanted:N0}. Could not be read: {Failed:N0}.";
     public override string ToString()
     {
         static string Text(TimeSpan t) => t.TotalSeconds < 2 ? "a second" : t.TotalMinutes < 1 ? $"{t.TotalSeconds:0} seconds" : $"{t.TotalMinutes:0.#} minutes";

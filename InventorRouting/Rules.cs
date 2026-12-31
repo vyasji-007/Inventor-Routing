@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace Routing;
 
-// The only fitting types and standards that Routing reads, saves or shows.
+// The fitting types that Routing saves, and the standards it prefers. Any other standard gets a warning.
 // To change them, edit these lists and rebuild.
 internal static class Rules
 {
@@ -49,23 +49,30 @@ internal static class Rules
     };
     private static readonly Regex Other = Rule(@"(?<![A-Za-z])(?:caps?|kappen?|couplings?|nipples?|nuts?|unions?|cross(?:es)?|valves?|pipes?|tubes?|clamps?|bolts?|screws?|rohre?|klammern?)(?![A-Za-z])|mutter|ventil|klöpperboden");
     private static readonly Regex Joining = Rule(@"\s(?:for|with|to|für|fuer|mit|zu|zum|zur)\s");
-    private static string? Kind(string text)
+    private static string? Kind(string text, string[] allowed)
     {
         string head = Joining.Split(" " + text)[0];
-        return Words.FirstOrDefault(w => w.Words.IsMatch(head)).Type ?? Words.FirstOrDefault(w => w.Words.IsMatch(text)).Type;
+        string? In(string part) => (Words.Where(w => allowed.Contains(w.Type)).FirstOrDefault(w => w.Words.IsMatch(part)).Type) ?? Words.FirstOrDefault(w => w.Words.IsMatch(part)).Type;
+        return In(head) ?? In(text);
     }
 
     internal const string Unclear = "";
     // The fitting type, Unclear when the names do not say, or null when it is some other part.
     internal static string? Type(string standard, string name, string folder)
     {
-        string? type = Kind(name);
+        string[] allowed = Allowed(standard);
+        string? type = Kind(name, allowed);
         if (type == null && Other.IsMatch(name)) return null;
-        type ??= folder.Split(':', '/', '\\').Reverse().Select(Kind).FirstOrDefault(t => t != null);
+        // A folder can hold several kinds of parts, so it only helps when it names a type that the standard has.
+        type ??= folder.Split(':', '/', '\\').Reverse().Select(f => Kind(f, allowed)).FirstOrDefault(t => t != null && allowed.Contains(t));
         if (GasketsOnly.Contains(standard)) return type is null or "Gasket" or "Flange" ? "Gasket" : null;
         if (type == null) return standard == "EN 1092" ? "Flange" : Unclear;
-        return Allowed(standard).Contains(type) ? type : null;
+        return allowed.Contains(type) ? type : null;
     }
+    // For families that follow another standard, and for listed ones whose name says something unexpected.
+    internal static string? AnyType(string name, string folder) => Kind(name, Types) ??
+        (Other.IsMatch(name) ? null : folder.Split(':', '/', '\\').Reverse().Select(f => Kind(f, Types)).FirstOrDefault(t => t != null));
+    internal static bool Listed(string standard) => Standards.Contains(standard);
     internal static string[] Allowed(string standard) => GasketsOnly.Contains(standard) ? new[] { "Gasket" } :
         Fittings.Contains(standard) ? new[] { "Elbow", "Tee", "Reducer" } : new[] { "Flange", "Gasket" };
 
@@ -76,13 +83,36 @@ internal static class Rules
     private static readonly Regex Flanged = Rule(@"(?<![A-Za-z])flanged|flansch");
 
     internal static bool SkipLibrary(string library) => Supplier.IsMatch(library);
-    internal static bool UnwantedText(string standard, string text) =>
-        Supplier.IsMatch(text) || Material.IsMatch(text) || (!Screwed.Contains(standard) && Ends.IsMatch(text));
-    internal static bool Unwanted(string standard, string type, string text) => UnwantedText(standard, text) ||
-        (type is "Elbow" or "Tee" or "Reducer" && Forged.IsMatch(text)) || (type == "Elbow" && Flanged.IsMatch(text));
+    // What is unusual about one size, or null.
+    internal static string? SizeWarning(SizeTable table, SizeRow row)
+    {
+        for (int i = 0; i < row.Values.Length; i++)
+        {
+            string text = row.Values[i];
+            if ((IsSchedule(table.Columns[i].Heading) || IsSchedule(table.Columns[i].Key)) && HeavySchedule(text)) return "schedule above STD";
+            var word = Supplier.Match(text);
+            if (!word.Success) word = Material.Match(text);
+            if (word.Success) return $"contains \u201c{word.Value}\u201d";
+        }
+        return null;
+    }
 
-    // Schedules run from 5 up to STD. Heavier ones are left out.
+    // The word that needs a warning, or null. Text is the family's own name and standard.
+    // Folders and descriptions often mention other parts, so they do not count.
+    internal static string? Unwanted(string standard, string type, string text)
+    {
+        var rules = new List<Regex> { Supplier, Material };
+        if (!Screwed.Contains(standard)) rules.Add(Ends);
+        if (type is "Elbow" or "Tee" or "Reducer") rules.Add(Forged);
+        if (type == "Elbow") rules.Add(Flanged);
+        return rules.Select(r => r.Match(text)).FirstOrDefault(m => m.Success)?.Value;
+    }
+
+    // Schedules run from 5 up to STD. Heavier ones get a warning.
     private static readonly Regex Heavy = Rule(@"^\s*(?:SCH(?:EDULE)?\.?\s*)?(?:60|80S?|100|120|140|160|XS|XXS|XH|XXH)\s*$");
+    private static readonly Regex ScheduleName = Rule(@"^\W*sch(?:ed(?:ule)?)?(?![A-Za-z])");
+    // Not Schenkel, Schweissnaht and other words that start the same way.
+    internal static bool IsSchedule(string heading) => ScheduleName.IsMatch(heading);
     internal static bool HeavySchedule(string text) => Heavy.IsMatch(text);
 
     // Stock Inventor folder ids also cover translated installations.

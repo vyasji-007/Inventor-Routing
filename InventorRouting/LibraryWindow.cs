@@ -6,13 +6,16 @@ using System.Windows.Forms;
 
 namespace Routing;
 
-// Shows what is saved and lets the user correct the type or columns of a family. It never reads Content Center.
+// Shows what is saved and lets the user correct the type or columns of a family. It reads Content Center only to include a family that was left out.
 internal sealed class LibraryWindow : Form
 {
-    private const string All = "All", None = "(none)";
+    private const string All = "All", None = "(none)", Unlisted = "Not on your list";
     private readonly Library library;
     private readonly ComboBox type = Box(), standard = Box(), editType = Box();
-    private readonly CheckBox attention = new() { Text = "Only families to check", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
+    private readonly CheckBox attention = new() { Text = "Only with a warning", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
+    private readonly CheckBox leftOut = new() { AutoSize = true, Margin = new Padding(12, 6, 3, 3), AccessibleName = "Left out" };
+    private readonly Button include = new() { Text = "Include selected", AutoSize = true }, includeAll = new() { Text = "Include all shown", AutoSize = true }, exclude = new() { Text = "Leave out", AutoSize = true };
+    private readonly Action<IWin32Window, IReadOnlyList<Family>>? reader;
     private readonly DataGridView families = Grid(), sizes = Grid();
     private readonly Label title = new() { AutoSize = true, UseMnemonic = false, Margin = new Padding(3, 6, 3, 6) };
     private readonly (string Label, ComboBox Box)[] columns = new[] { "DN", "Second DN", "Pipe OD", "Second OD", "Wall", "Schedule" }.Select(n => (n, Box())).ToArray();
@@ -32,9 +35,10 @@ internal sealed class LibraryWindow : Form
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
     };
 
-    internal LibraryWindow(Library library, string notice = "")
+    internal LibraryWindow(Library library, string notice = "", Action<IWin32Window, IReadOnlyList<Family>>? reader = null)
     {
         this.library = library;
+        this.reader = reader;
         Text = "Routing Library";
         Font = SystemFonts.MessageBoxFont;
         ClientSize = new System.Drawing.Size(1120, 640);
@@ -44,7 +48,7 @@ internal sealed class LibraryWindow : Form
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 2), WrapContents = true };
         Label Caption(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(6, 7, 0, 3) };
-        top.Controls.AddRange(new Control[] { Caption("Type"), type, Caption("Standard"), standard, attention });
+        top.Controls.AddRange(new Control[] { Caption("Type"), type, Caption("Standard"), standard, attention, leftOut, include, includeAll, exclude });
         this.notice = notice;
 
         families.Columns.Add("Status", "Status");
@@ -52,7 +56,9 @@ internal sealed class LibraryWindow : Form
         families.Columns.Add("Standard", "Standard");
         families.Columns.Add("Family", "Family");
         families.Columns.Add("Sizes", "Sizes");
-        foreach (var (column, weight) in families.Columns.Cast<DataGridViewColumn>().Zip(new[] { 85, 55, 65, 190, 40 }, (c, w) => (c, w))) column.FillWeight = weight;
+        families.Columns.Add("Warning", "Warning");
+        families.MultiSelect = true;
+        foreach (var (column, weight) in families.Columns.Cast<DataGridViewColumn>().Zip(new[] { 70, 50, 75, 150, 35, 150 }, (c, w) => (c, w))) column.FillWeight = weight;
         split.Panel1.Controls.Add(families);
 
         var editor = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, Padding = new Padding(4) };
@@ -77,11 +83,17 @@ internal sealed class LibraryWindow : Form
         type.Items.Add(All);
         type.Items.AddRange(Rules.Types);
         standard.Items.Add(All);
-        standard.Items.AddRange(Rules.Standards.ToArray());
+        standard.Items.AddRange(Rules.Standards.Append(Unlisted).ToArray());
         type.SelectedIndex = standard.SelectedIndex = 0;
         type.SelectedIndexChanged += (_, _) => Fill();
         standard.SelectedIndexChanged += (_, _) => Fill();
         attention.CheckedChanged += (_, _) => Fill();
+        leftOut.CheckedChanged += (_, _) => Fill();
+        include.Click += (_, _) => Include(families.SelectedRows.Cast<DataGridViewRow>());
+        includeAll.Click += (_, _) => Include(families.Rows.Cast<DataGridViewRow>());
+        exclude.Click += (_, _) => { if (current != null) Try(() => library.Exclude(current)); };
+        // After an update the user first sees what is missing when nothing else was saved.
+        leftOut.Checked = library.Families.Count == 0 && library.LeftOut.Count > 0;
         families.SelectionChanged += (_, _) => { if (!filling) Open(families.CurrentRow?.Tag as Family); };
         editType.SelectedIndexChanged += (_, _) => Changed(true);
         foreach (var (_, box) in columns) box.SelectedIndexChanged += (_, _) => Changed(false);
@@ -89,31 +101,64 @@ internal sealed class LibraryWindow : Form
         Load += (_, _) => { split.SplitterDistance = split.Width * 52 / 100; Fill(); };
     }
 
+    private void Try(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
+        Fill();
+    }
+
+    private void Include(IEnumerable<DataGridViewRow> rows)
+    {
+        var chosen = rows.Select(r => (Family)r.Tag!).ToArray();
+        if (chosen.Length == 0 || reader == null) return;
+        Try(() =>
+        {
+            reader(this, chosen);
+            if (library.LeftOut.Count == 0) leftOut.Checked = false;
+            if (library.Failures > 0) MessageBox.Show(this, $"{library.Failures} families could not be read and stay left out.", Text);
+        });
+    }
+
     private string Summary()
     {
         var missing = Rules.Standards.Where(s => library.Families.All(f => f.Standard != s)).ToArray();
+        int warned = library.Families.Count(f => f.Ready && f.Warnings.Length > 0);
         int check = library.Families.Count(f => !f.Ready);
         return $"{library.Families.Count:N0} families and {library.Families.Sum(f => f.Sizes):N0} sizes saved on this computer, {library.Updated:g}." +
-            (check > 0 ? $" {check:N0} to check." : "") +
+            (library.LeftOut.Count > 0 ? $" {library.LeftOut.Count:N0} left out. Check Left out to see why, or to include them." : "") +
+            (warned > 0 ? $" {warned:N0} have a warning and can still be used." : "") +
+            (check > 0 ? $" {check:N0} need a type or columns." : "") +
             (missing.Length > 0 ? "\nNot found in this Content Center: " + string.Join(", ", missing) + "." : "") + (notice.Length > 0 ? "\n" + notice : "");
     }
 
     private void Fill()
     {
         summary.Text = Summary();
+        bool left = leftOut.Checked;
+        leftOut.Text = $"Left out ({library.LeftOut.Count:N0})";
+        attention.Enabled = !left;
+        include.Visible = includeAll.Visible = left;
+        exclude.Visible = !left;
+        families.Columns[4].HeaderText = left ? "Reason" : "Sizes";
+        families.Columns[4].FillWeight = left ? 220 : 40;
+        families.Columns[0].Visible = families.Columns[5].Visible = !left;
         string? keep = current?.Id;
         filling = true;
         families.Rows.Clear();
-        foreach (var f in library.Families.Where(f => (type.SelectedIndex == 0 || f.Type == (string)type.SelectedItem!) &&
-            (standard.SelectedIndex == 0 || f.Standard == (string)standard.SelectedItem!) && (!attention.Checked || !f.Ready)))
+        foreach (var f in (left ? library.LeftOut : library.Families).Where(f => (type.SelectedIndex == 0 || f.Type == (string)type.SelectedItem!) &&
+            (standard.SelectedIndex == 0 || f.Standard == (string)standard.SelectedItem! || (string)standard.SelectedItem! == Unlisted && !Rules.Listed(f.Standard)) && (left || !attention.Checked || !f.Ready || f.Warnings.Length > 0)))
         {
-            int i = families.Rows.Add(f.Status, f.Type, f.Standard, f.Name, f.Sizes);
+            int i = families.Rows.Add(f.Status, f.Type, f.Standard, f.Name, left ? f.Reason : f.Sizes, f.Warnings);
             families.Rows[i].Tag = f;
             families.Rows[i].Cells[3].ToolTipText = f.Library + "\n" + f.Folder;
-            if (!f.Ready) families.Rows[i].DefaultCellStyle.BackColor = Color.LightGoldenrodYellow;
+            families.Rows[i].Cells[5].ToolTipText = f.Warnings;
+            if (!left && !f.Ready) families.Rows[i].DefaultCellStyle.BackColor = Color.LightGoldenrodYellow;
+            else if (!left && f.Warnings.Length > 0) families.Rows[i].DefaultCellStyle.BackColor = Color.Moccasin;
         }
         var row = families.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => ((Family)r.Tag!).Id == keep) ?? families.Rows.Cast<DataGridViewRow>().FirstOrDefault();
-        if (row != null) families.CurrentCell = row.Cells[0];
+        if (row != null) families.CurrentCell = row.Cells[1];
+        includeAll.Enabled = include.Enabled = row != null;
         filling = false;
         Open(row?.Tag as Family);
     }
@@ -125,13 +170,14 @@ internal sealed class LibraryWindow : Form
         filling = true;
         try
         {
-            title.Text = family?.Name ?? "No family in this list.";
+            title.Text = family == null ? "No family in this list." : family.Name + (family.Warnings.Length > 0 ? "\nWarning: " + family.Warnings : "");
             editType.Items.Clear();
             foreach (var (_, box) in columns) box.Items.Clear();
             if (family == null) return;
+            if (family.Table.Length == 0) { title.Text = $"{family.Name}\nLeft out, because {family.Reason}."; return; }
             try { table = library.Table(family); }
             catch (Exception ex) { title.Text = ex.Message; return; }
-            editType.Items.AddRange(Rules.Allowed(family.Standard));
+            editType.Items.AddRange(Rules.Types);
             editType.SelectedItem = family.Type;
             var map = family.Map;
             foreach (var ((_, box), key) in columns.Zip(new[] { map.DN, map.DN2, map.OD, map.OD2, map.Wall, map.Schedule }, (c, k) => (c, k)))
