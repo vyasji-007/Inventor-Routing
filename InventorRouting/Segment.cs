@@ -36,6 +36,9 @@ internal sealed class Segment
     // For the part that closes a flange joint, or null at a pipe end.
     internal Joint? Next { get; private init; }
 
+    // The table standard of the chosen size, for the replacement on Finish.
+    internal string Standard { get; set; } = "";
+
     internal string Prefix => Kind.ToString();
     internal bool EntersBranch => FromPort == 3;
     internal bool RequiresRoll => Kind is Kind.Elbow or Kind.Tee || Offset > 0;

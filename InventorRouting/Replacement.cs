@@ -1,0 +1,399 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using Inventor;
+using Forms = System.Windows.Forms;
+
+namespace Routing;
+
+// Replaces the fabricated elbows, tees and reducers of a route with Content Center parts when the user clicks Finish.
+public sealed partial class Server
+{
+    private static readonly string[] Replaceable = { "Elbow", "Tee", "Reducer" };
+
+    private sealed class Report
+    {
+        internal int Total, Replaced, Created;
+        internal readonly List<string> Kept = new(), Notes = new();
+        internal TimeSpan Match, Create, Exchange;
+        // Saving the route does not save the pipes that were adjusted.
+        internal readonly List<PartDocument> Adjusted = new();
+        private static string S(TimeSpan t) => t.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture) + " s";
+        public override string ToString()
+        {
+            string List(string title, List<string> lines) => lines.Count == 0 ? "" : "\n\n" + title + "\n" + string.Join("\n", lines.Take(15).Select(l => "•  " + l)) + (lines.Count > 15 ? $"\n…and {lines.Count - 15} more" : "");
+            return $"{Replaced} of {Total} fittings were replaced with Content Center parts." + List("Still fabricated:", Kept) + List("Please check:", Notes) +
+                $"\n\nTime: {S(Match + Create + Exchange)}   (matching {S(Match)}, preparing {Created} sizes {S(Create)}, replacing {S(Exchange)})";
+        }
+    }
+
+    // A joint that is made again after the parts on either side have changed.
+    private sealed record Side(string Part, object Edge, Connection End);
+    private sealed record Link(InsertConstraint Joint, string Name, Side Up, Side Down, bool Locked);
+    private sealed class Target
+    {
+        internal ComponentOccurrence Item = null!;
+        internal string Name = "";
+        internal Want Want = null!;
+        internal FitEnd[] Ends = Array.Empty<FitEnd>();
+        internal Link?[] Links = Array.Empty<Link?>();
+        internal AngleConstraint[] Turns = Array.Empty<AngleConstraint>();
+        internal Anchor? Anchor;
+        internal CatalogMember? Member;
+        internal Swap? Swap;
+    }
+    private sealed class PipeChange
+    {
+        internal Pipe Pipe = null!;
+        internal double Start, End;
+        internal double Length => Pipe.Length - Start - End;
+        internal readonly List<Target> Users = new();
+    }
+
+    // Runs after the fabricated route has been saved. Any problem leaves the fitting as it is.
+    private bool ReplaceOnFinish(AssemblyDocument top, AssemblyDocument route, out List<PartDocument> adjusted)
+    {
+        var report = new Report();
+        adjusted = report.Adjusted;
+        var library = Saved();
+        if (!library.Families.Any(f => f.Ready && Replaceable.Contains(f.Type)))
+        {
+            if (route.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Any(o => Replaceable.Contains(Kind(o))))
+                app.StatusBarText = "Fittings stay fabricated. No Content Center elbow, tee or reducer of your standards is saved on this computer.";
+            return false;
+        }
+        using (var window = new UpdateWindow(ReplaceSteps(top, route, library, report), "Replace fittings"))
+        {
+            var result = window.ShowDialog(this);
+            if (window.Error != null) throw new InvalidOperationException("The fittings that were not replaced yet stay fabricated. " + window.Error.Message, window.Error);
+            if (report.Total == 0) return false;
+            if (result != Forms.DialogResult.OK && report.Replaced == 0) { app.StatusBarText = "Replacement cancelled. The fittings stay fabricated."; return false; }
+        }
+        app.ActiveView.Update();
+        if (report.Kept.Count + report.Notes.Count == 0) app.StatusBarText = report.ToString().Replace("\n\n", "  ");
+        else Forms.MessageBox.Show(this, report.ToString(), "Routing — Replace fittings", Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Information);
+        return report.Replaced > 0;
+    }
+
+    private IEnumerable<string> ReplaceSteps(AssemblyDocument top, AssemblyDocument route, Library library, Report report)
+    {
+        yield return "Matching the fittings with your saved list";
+        var clock = Stopwatch.StartNew();
+        var owner = OwnerOf(top, route);
+        if (!route.IsModifiable || !top.IsModifiable) throw new InvalidOperationException("The route cannot be edited.");
+        var items = route.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Where(o => Replaceable.Contains(Kind(o))).ToArray();
+        report.Total = items.Length;
+        var targets = new List<Target>();
+        foreach (var item in items)
+        {
+            try { targets.Add(Describe(top, route, owner, item)); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { report.Kept.Add($"{item.Name}: {ex.Message}"); }
+        }
+        var ranked = targets.GroupBy(t => t.Want.Key).Select(g => (Targets: g.ToArray(), Choices: Matcher.Rank(library, g.First().Want))).ToArray();
+        report.Match = clock.Elapsed;
+
+        // Each different size is created once and shared by every fitting that needs it.
+        clock.Restart();
+        var families = new Dictionary<string, ContentFamily>();
+        foreach (var (group, choices) in ranked)
+        {
+            var waiting = group.ToList();
+            string? problem = choices.Length == 0 ? "no saved size matches " + group[0].Want : null;
+            foreach (var choice in choices.Take(4))
+            {
+                if (waiting.Count == 0) break;
+                yield return $"Preparing Content Center parts\n\n{group[0].Want}";
+                CatalogMember member;
+                try { member = CenterPicker.Retrieve(app, choice.Family.Id, choice.Row, families); report.Created++; }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { problem ??= ex.Message; continue; }
+                bool used = false, shape = false;
+                foreach (var target in waiting.ToArray())
+                {
+                    var swap = Swap.Find(target.Ends, member.Ports, out shape);
+                    if (swap == null) { if (shape) problem = "the Content Center part has another length, and there is no pipe next to it that can be adjusted"; continue; }
+                    (target.Member, target.Swap) = (member, swap);
+                    waiting.Remove(target);
+                    used = true;
+                }
+                if (!shape && !used) problem ??= "the Content Center parts with this OD have another shape";
+                if (used && choice.Wall is double wall && Math.Abs(wall - group[0].Want.Wall) > .15)
+                    report.Notes.Add($"{group[0].Want}: wall {wall:0.##} mm instead of {group[0].Want.Wall:0.##} mm");
+            }
+            foreach (var target in waiting) report.Kept.Add($"{target.Name}: {problem}");
+        }
+        report.Create = clock.Elapsed;
+
+        var ready = targets.Where(t => t.Swap != null).ToList();
+        if (ready.Count == 0) yield break;
+        yield return $"Replacing {ready.Count} fittings together";
+        clock.Restart();
+        string? failed = null;
+        // A pipe between two longer fittings can become too short for both.
+        for (string? tight; (tight = Tight(route, ready, out var last)) != null;)
+        {
+            ready.Remove(last!);
+            report.Kept.Add($"{last!.Name}: {tight}");
+        }
+        if (ready.Count > 0)
+        {
+            try { Exchange(top, route, owner, ready, report); report.Replaced = ready.Count; }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { failed = ex.Message; Trace.WriteLine(ex); }
+        }
+        // One awkward fitting must not keep the others from being replaced.
+        if (failed != null && ready.Count == 1) report.Kept.Add($"{ready[0].Name}: {failed}");
+        else if (failed != null)
+            foreach (var old in ready)
+            {
+                if (clock.Elapsed.TotalSeconds > 60) { report.Kept.Add($"{old.Name}: not tried, because replacing took more than a minute"); continue; }
+                yield return $"Replacing fittings one at a time\n\n{old.Name}";
+                try
+                {
+                    var now = Describe(top, route, owner, old.Item);
+                    now.Member = old.Member;
+                    now.Swap = Swap.Find(now.Ends, old.Member!.Ports, out _) ?? throw new InvalidOperationException("no pipe next to it can be adjusted");
+                    var one = new List<Target> { now };
+                    if (Tight(route, one, out _) is string tight) throw new InvalidOperationException(tight);
+                    Exchange(top, route, owner, one, report);
+                    report.Replaced++;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { report.Kept.Add($"{old.Name}: {ex.Message}"); Trace.WriteLine(ex); }
+            }
+        report.Exchange = clock.Elapsed;
+    }
+
+    private Target Describe(AssemblyDocument top, AssemblyDocument route, ComponentOccurrence? owner, ComponentOccurrence item)
+    {
+        string kind = Kind(item);
+        var def = (PartComponentDefinition)item.Definition;
+        var rings = OpenEnds.Outer(OpenEnds.Measure(item));
+        if (rings.Length != (kind == "Tee" ? 3 : 2)) throw new InvalidOperationException("its ends could not be read");
+        var all = item.Constraints.Cast<AssemblyConstraint>().ToArray();
+        if (all.Any(c => c.Suppressed || Unsolved(c) || c is not (InsertConstraint or AngleConstraint))) throw new InvalidOperationException("it has other or broken constraints");
+        var target = new Target { Item = item, Name = item.Name, Turns = all.OfType<AngleConstraint>().ToArray() };
+
+        // The inlet comes first, so that the measuring order does not depend on the part.
+        var links = new List<(Link Link, XYZ Center, bool Incoming)>();
+        foreach (var joint in all.OfType<InsertConstraint>())
+        {
+            Side Read(object edge, ComponentOccurrence part) => new(part.Name, edge, Connection.Read(edge, true));
+            var link = new Link(joint, joint.Name, Read(joint.EntityOne, joint.AffectedOccurrenceOne), Read(joint.EntityTwo, joint.AffectedOccurrenceTwo), joint.LockRotation);
+            if (!joint.AxesOpposed || Math.Abs((double)joint.Distance.Value) > 1e-5 || !link.Up.End.CanCreate || !link.Down.End.CanCreate) throw new InvalidOperationException("one of its joints is not face to face");
+            bool incoming = link.Down.Part == item.Name;
+            links.Add((link, (incoming ? link.Down : link.Up).End.Center, incoming));
+        }
+        if (target.Turns.Length != links.Count(l => !l.Link.Locked)) throw new InvalidOperationException("it has other constraints");
+
+        if (owner != null)
+        {
+            int outside = owner.Constraints.Cast<AssemblyConstraint>().Count(c => On(c.EntityOne, item) || On(c.EntityTwo, item) ||
+                (c is AngleConstraint { SolutionType: AngleConstraintSolutionTypeEnum.kReferenceVectorSolution } a && On(a.ReferenceVectorEntity, item)));
+            if (outside > 0)
+            {
+                target.Anchor = FindAnchor(owner, item);
+                if (target.Anchor == null || outside != 2) throw new InvalidOperationException("something in the main assembly is attached to it");
+            }
+        }
+        XYZ? anchored = null;
+        if (target.Anchor != null)
+        {
+            var inverse = owner!.Transformation.Copy();
+            inverse.Invert();
+            anchored = Move(Connection.Read(target.Anchor.Insert.EntityTwo, true).Center, inverse);
+        }
+        (Link Link, XYZ Center, bool Incoming)? At(Ring r) => links.Where(l => Same(l.Center, r.Center)).Select(l => ((Link, XYZ, bool)?)l).FirstOrDefault();
+        rings = rings.OrderBy(r => anchored is XYZ p && Same(p, r.Center) || At(r)?.Incoming == true ? 0 : 1).ToArray();
+        if (links.Any(l => !rings.Any(r => Same(r.Center, l.Center)))) throw new InvalidOperationException("one of its joints is not at an end");
+        target.Links = rings.Select(r => At(r)?.Link).ToArray();
+        // A first part without an anchor may still touch something, so its unused ends stay where they are.
+        bool known = links.Any(l => l.Incoming) || target.Anchor != null;
+        target.Ends = rings.Select((r, i) =>
+        {
+            var link = target.Links[i];
+            bool free = link == null ? known && !(anchored is XYZ p && Same(p, r.Center)) : PipeBeside(route, link, item) != null;
+            return new FitEnd(r.Center, r.Normal, r.OD, free);
+        }).ToArray();
+        target.Want = WantOf(kind, rings, def, RouteInfo.Read(item, "Standard"));
+        return target;
+    }
+
+    // The pipe at the other side of a joint, when its length can be changed.
+    private Pipe? PipeBeside(AssemblyDocument route, Link link, ComponentOccurrence item)
+    {
+        var part = route.ComponentDefinition.Occurrences.ItemByName[(link.Up.Part == item.Name ? link.Down : link.Up).Part];
+        if (Kind(part) != "Straight") return null;
+        try { CheckPipe(route, part); }
+        catch (InvalidOperationException) { return null; }
+        return PipeOf(part, OpenEnds.Measure(part), new List<XYZ>());
+    }
+
+    private static Want WantOf(string kind, Ring[] rings, PartComponentDefinition def, string standard)
+    {
+        double Mm(string name) => (double)def.Parameters[name].Value * 10;
+        double wall = (rings[0].OD - rings[0].ID) * 5;
+        var byOD = rings.OrderByDescending(r => r.OD).ToArray();
+        double od = byOD[0].OD * 10, od2 = byOD[^1].OD * 10, angle = 0;
+        bool eccentric = false;
+        double[][] sizes;
+        if (kind == "Elbow")
+        {
+            double radians = Math.Acos(Math.Clamp(-rings[0].Normal.Dot(rings[1].Normal), -1, 1)), radius = Mm("BendRadius");
+            double straight = def.Parameters.Cast<Parameter>().Any(p => p.Name == "ElbowStraight") ? Mm("ElbowStraight") : 0;
+            angle = radians * 180 / Math.PI;
+            sizes = new[] { angle < 179 ? new[] { radius, radius * Math.Tan(radians / 2) + straight } : new[] { radius, 2 * radius } };
+        }
+        else if (kind == "Reducer")
+        {
+            var delta = rings[1].Center - rings[0].Center;
+            double length = Math.Abs(delta.Dot(rings[0].Normal));
+            eccentric = (delta + rings[0].Normal * length).Length > 1e-3;
+            sizes = new[] { new[] { length * 10 } };
+        }
+        else
+        {
+            double run = Mm("TeeLength"), height = Mm("BranchHeight");
+            // The branch is the end that points across the other two.
+            var branch = rings.Single(r => rings.All(s => s == r || Math.Abs(s.Normal.Dot(r.Normal)) < 1e-3));
+            od = rings.First(r => r != branch).OD * 10;
+            od2 = branch.OD * 10;
+            sizes = new[] { new[] { run, run / 2 }, new[] { height } };
+        }
+        // Parts from before version 2.2 do not name their standard. Their dimensions in the table do.
+        var standards = standard.Length > 0 ? new[] { standard } : Table.StandardsOf(kind, od, od2, angle, sizes[0][0]);
+        return new Want(kind, od, od2, wall, angle, eccentric, standards, sizes);
+    }
+
+    private Dictionary<string, PipeChange> Pipes(AssemblyDocument route, IEnumerable<Target> targets)
+    {
+        var pipes = new Dictionary<string, PipeChange>();
+        foreach (var t in targets)
+            for (int i = 0; i < t.Links.Length; i++)
+            {
+                if (t.Links[i] is not Link link || Math.Abs(t.Swap!.Shift[i]) < 1e-6) continue;
+                bool incoming = link.Down.Part == t.Name;
+                var part = (incoming ? link.Up : link.Down).Part;
+                if (!pipes.TryGetValue(part, out var change))
+                    pipes.Add(part, change = new PipeChange { Pipe = PipeBeside(route, link, t.Item) ?? throw new InvalidOperationException("The pipe next to " + t.Name + " cannot be adjusted.") });
+                // The pipe gives way to a longer fitting and grows towards a shorter one.
+                if (Same((incoming ? link.Up : link.Down).End.Center, change.Pipe.Start)) change.Start = t.Swap.Shift[i];
+                else change.End = t.Swap.Shift[i];
+                change.Users.Add(t);
+            }
+        return pipes;
+    }
+
+    private string? Tight(AssemblyDocument route, List<Target> targets, out Target? last)
+    {
+        last = null;
+        var pipe = Pipes(route, targets).Values.FirstOrDefault(p => p.Length < .1);
+        if (pipe == null) return null;
+        last = pipe.Users.OrderByDescending(t => t.Swap!.Shift.Max()).First();
+        return "the pipe next to it is too short for the longer Content Center part";
+    }
+
+    // Exchanges all parts in one transaction and updates the assemblies at the end.
+    private void Exchange(AssemblyDocument top, AssemblyDocument route, ComponentOccurrence? owner, List<Target> targets, Report report)
+    {
+        var changed = new List<PartDocument>();
+        var def = route.ComponentDefinition;
+        var main = top.ComponentDefinition;
+        var anchored = targets.SingleOrDefault(t => t.Anchor != null);
+        var pipes = Pipes(route, targets);
+        var links = targets.SelectMany(t => t.Links).OfType<Link>().GroupBy(l => l.Name).Select(g => g.First()).ToArray();
+        var turns = targets.SelectMany(t => t.Turns).GroupBy(t => t.Name).Select(g => g.First()).ToArray();
+        var parts = def.Occurrences.Cast<ComponentOccurrence>().ToArray();
+        // Expected origin of every part. Only the replaced fittings and the start of a changed pipe move.
+        var origins = parts.Select(p => Move(default, p.Transformation)).ToArray();
+        var names = parts.Select(p => p.Name).ToArray();
+        int constraints = def.Constraints.Count, attachments = owner?.Constraints.Count ?? 0;
+        bool drawing = app.ScreenUpdating, opposed = anchored?.Anchor!.Insert.AxesOpposed ?? true;
+        app.ScreenUpdating = false;
+        var tx = app.TransactionManager.StartTransaction(anchored != null ? (_Document)top : (_Document)route, "Replace fittings");
+        try
+        {
+            if (anchored != null) { anchored.Anchor!.Turn.Delete(); anchored.Anchor.Insert.Delete(); }
+            foreach (var turn in turns) turn.Delete();
+            foreach (var link in links) link.Joint.Delete();
+
+            foreach (var (name, change) in pipes)
+            {
+                int i = Array.IndexOf(names, name);
+                var part = CheckPipe(route, parts[i]);
+                ((PartComponentDefinition)parts[i].Definition).Parameters["StraightLength"].Value = change.Length;
+                if (!part.Update2(false)) throw new InvalidOperationException("A pipe could not be adjusted.");
+                changed.Add(part);
+                if (Math.Abs(change.Start) < 1e-6) continue;
+                origins[i] += change.Pipe.Direction * change.Start;
+                var pose = parts[i].Transformation;
+                pose.SetTranslation(app.TransientGeometry.CreateVector(origins[i].X, origins[i].Y, origins[i].Z), false);
+                bool fixedPart = parts[i].Grounded;
+                parts[i].Grounded = false;
+                parts[i].Transformation = pose;
+                parts[i].Grounded = fixedPart;
+            }
+            foreach (var t in targets)
+            {
+                t.Member!.VerifyFile();
+                bool fixedPart = t.Item.Grounded;
+                t.Item.Replace2(t.Member.FileName, false, false, false);
+                if (!string.Equals(((Document)t.Item.Definition.Document).FullFileName, t.Member.FileName, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Inventor loaded another file.");
+                t.Item.Grounded = false;
+                t.Item.Transformation = Pose(t.Swap!);
+                t.Item.Grounded = fixedPart;
+                RouteInfo.Mark(t.Item, "Content", t.Member);
+                origins[Array.IndexOf(names, t.Name)] = t.Swap!.At(default);
+            }
+            if (!route.Update2(false)) throw new InvalidOperationException("The route did not update.");
+
+            // New edges on replaced fittings and adjusted pipes. Everything else keeps its edge.
+            object Edge(Link link, Side side)
+            {
+                var t = targets.FirstOrDefault(t => t.Name == side.Part);
+                if (t != null)
+                {
+                    int i = Array.FindIndex(t.Links, l => l?.Name == link.Name);
+                    return RouteBuilder.RimAt(t.Item, t.Swap!.At(t.Swap.Ports[i].Center), t.Swap.Ports[i].OD, t.Ends[i].Normal);
+                }
+                if (!pipes.TryGetValue(side.Part, out var change)) return side.Edge;
+                bool start = Same(side.End.Center, change.Pipe.Start);
+                return RouteBuilder.RimAt(parts[Array.IndexOf(names, side.Part)], side.End.Center + change.Pipe.Direction * (start ? change.Start : -change.End), side.End.OD!.Value, side.End.Direction);
+            }
+            foreach (var link in links)
+            {
+                object up = Edge(link, link.Up), down = Edge(link, link.Down);
+                def.Constraints.AddInsertConstraint2(up, down, true, 0d, link.Locked);
+                if (!link.Locked) RouteBuilder.OrientFitting(def, ((EdgeProxy)up).ContainingOccurrence, parts[Array.IndexOf(names, link.Down.Part)], 0, (Edge)down);
+            }
+            if (anchored != null)
+            {
+                var anchor = anchored.Anchor!;
+                var rim = RouteBuilder.RimAt(anchored.Item, anchored.Ends[0].Center, anchored.Swap!.Ports[0].OD, anchored.Ends[0].Normal);
+                anchor.Owner.CreateGeometryProxy(rim, out object proxy);
+                main.Constraints.AddInsertConstraint(anchor.Source, proxy, opposed, 0);
+                RouteBuilder.OrientFitting(main, anchor.Source.ContainingOccurrence, anchor.Owner, 0, (Edge)proxy);
+            }
+            if (!route.Update2(false) || (top != route && !top.Update2(false))) throw new InvalidOperationException("The route did not update.");
+            if (def.Constraints.Count != constraints || (owner?.Constraints.Count ?? 0) != attachments || def.Constraints.Cast<AssemblyConstraint>().Any(Unsolved) ||
+                (owner != null && owner.Constraints.Cast<AssemblyConstraint>().Any(Unsolved)))
+                throw new InvalidOperationException("The joints could not be restored.");
+            for (int i = 0; i < parts.Length; i++)
+                if ((Move(default, parts[i].Transformation) - origins[i]).Length > 1e-4) throw new InvalidOperationException("Another part of the route moved.");
+            tx.End();
+            report.Adjusted.AddRange(changed);
+        }
+        catch { tx.Abort(); throw; }
+        finally { app.ScreenUpdating = drawing; }
+    }
+
+    private Matrix Pose(Swap swap)
+    {
+        var tg = app.TransientGeometry;
+        Vector Axis(double x, double y, double z) { var v = swap.Rotate(new XYZ(x, y, z)); return tg.CreateVector(v.X, v.Y, v.Z); }
+        var origin = swap.At(default);
+        var pose = tg.CreateMatrix();
+        pose.SetCoordinateSystem(tg.CreatePoint(origin.X, origin.Y, origin.Z), Axis(1, 0, 0), Axis(0, 1, 0), Axis(0, 0, 1));
+        return pose;
+    }
+}

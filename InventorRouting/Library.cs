@@ -37,8 +37,15 @@ internal sealed class Library
         if (data?.Schema != Schema || data.Families == null || data.Families.Any(f => f?.Id == null || f.Map == null || f.Table == null)) data = null;
     }
 
-    internal SizeTable Table(Family family) => Read<SizeTable>(TableFile(family.Table)) ??
-        throw new IOException("The saved sizes of this family are missing. Use Update Content Center.");
+    // Tables never change under the same name, so each one is read from disk once.
+    private readonly Dictionary<string, SizeTable> tables = new();
+    internal SizeTable Table(Family family)
+    {
+        if (tables.TryGetValue(family.Table, out var known)) return known;
+        var table = Read<SizeTable>(TableFile(family.Table)) ?? throw new IOException("The saved sizes of this family are missing. Use Update Content Center.");
+        tables[family.Table] = table;
+        return table;
+    }
 
     // Corrections made by the user stay in place after later updates.
     internal Family Correct(Family family, string type, ColumnMap map)
@@ -101,7 +108,8 @@ internal sealed class Library
             if (before != null && entry.Revision.Length > 0 && before.Revision == entry.Revision && File.Exists(TableFile(before.Table)))
             {
                 var same = entry with { Type = type, Map = before.Map, Sizes = before.Sizes, Table = before.Table, ByUser = before.ByUser };
-                done.Add(!before.ByUser && before.Type != type ? same with { Map = Columns.Guess(Table(before), type) } : same);
+                // Column detection improves between versions, so repeat it from the saved table unless the user chose the columns.
+                done.Add(!before.ByUser ? same with { Map = Columns.Guess(Table(before), type) } : same);
                 report.Reused++;
                 continue;
             }

@@ -106,6 +106,11 @@ internal static class Table
         return rows.Select(r => new Option(r, r.Outer!.Value, r.Outer!.Value)).ToArray();
     }
 
+    // The standards whose table rows have these dimensions. Length is a radius, a reducer length or a run length.
+    internal static string[] StandardsOf(string type, double od, double od2, double angle, double length) => All.Where(r => r.Type == type &&
+            (Near(r.OD, od) || Near(r.ChartOD, od)) && (type == "Elbow" || Near(r.OD2, od2) || Near(r.ChartOD2, od2)) && (type != "Elbow" || Near(r.Angle, angle)) &&
+            Near(type == "Elbow" ? r.Radius : r.Length, length)).Select(r => r.Standard).Distinct().ToArray();
+
     // Recognises a flange of the table when its face is selected in the model.
     internal static Joint? Face(double od, double id)
     {

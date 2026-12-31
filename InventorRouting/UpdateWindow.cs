@@ -15,9 +15,9 @@ internal sealed class UpdateWindow : Form
     private bool busy, cancel, done;
     internal Exception? Error { get; private set; }
 
-    internal UpdateWindow(IEnumerable<string> steps)
+    internal UpdateWindow(IEnumerable<string> steps, string title = "Update Content Center")
     {
-        Text = "Update Content Center";
+        Text = title;
         Font = SystemFonts.MessageBoxFont;
         ClientSize = new System.Drawing.Size(560, 190);
         FormBorderStyle = FormBorderStyle.FixedDialog;

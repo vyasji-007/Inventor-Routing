@@ -249,16 +249,25 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             run.Update(true);
         }
         catch(Exception ex){problem="Check the route before closing. "+ex.Message;}
-        finally
-        {
-            creating=false;
-            Finish(false);
-            Disconnect(() =>
+        // The fabricated route is saved first, so a problem here cannot lose it.
+        if(problem.Length==0 && panel.ReplaceOnFinish && !run.Pending && run.Document!=null && app.ActiveDocument is AssemblyDocument top)
+            try
             {
-                if (app.CommandManager.ActiveCommand == "Routing.Start")
-                    app.CommandManager.StopActiveCommand();
-            });
-        }
+                if(ReplaceOnFinish(top,run.Document,out var pipes))
+                {
+                    run.Replaced();
+                    run.Update(true);
+                    if(!run.Unsaved) foreach(var pipe in pipes) if(pipe.Dirty) pipe.Save2(false);
+                }
+            }
+            catch(Exception ex){problem=ex.Message;}
+        creating=false;
+        Finish(false);
+        Disconnect(() =>
+        {
+            if (app.CommandManager.ActiveCommand == "Routing.Start")
+                app.CommandManager.StopActiveCommand();
+        });
         if(problem.Length>0)Forms.MessageBox.Show(this,problem,"Routing",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Warning);
     }
 

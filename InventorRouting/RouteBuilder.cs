@@ -339,7 +339,7 @@ internal sealed class RouteBuilder
         {
             var part = def.Occurrences.Add(path,Placement(segment));
             var start = RimAt(part,port.Center,segment.InletOD);
-            if(RouteInfo.Marked(assembly.AttributeSets)) RouteInfo.Mark(part,segment.Prefix);
+            if(RouteInfo.Marked(assembly.AttributeSets)) RouteInfo.Mark(part,segment.Prefix,null,segment.Standard);
             part.Grounded=first;
             var insert = first ? null : def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
             var turn = !first && segment.RequiresRoll ? OrientFitting(def,source.ContainingOccurrence,part,3) : null;

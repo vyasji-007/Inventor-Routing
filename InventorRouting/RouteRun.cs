@@ -19,7 +19,7 @@ internal static class RouteInfo
         return set.NameIsUsed[key] ? (string)set[key].Value : "";
     }
 
-    internal static void Mark(ComponentOccurrence item,string kind,CatalogMember? member=null)
+    internal static void Mark(ComponentOccurrence item,string kind,CatalogMember? member=null,string standard="")
     {
         var sets=item.AttributeSets;
         var set=Marked(sets) ? sets[Tag] : sets.Add(Tag);
@@ -29,6 +29,7 @@ internal static class RouteInfo
             else set.Add(name,ValueTypeEnum.kStringType,value);
         }
         Put("Kind",kind);
+        if(standard.Length>0) Put("Standard",standard);
         if(member?.FamilyId!=null)
         {
             Put("Family",member.FamilyId);
@@ -76,7 +77,8 @@ internal sealed class RouteRun : IDisposable
     // Continue Route and Reroute From add to a finished route. Its owner is null when the route itself is open.
     private readonly bool reopened,unsaved;
     private readonly int attachments=2,references=1;
-    private bool changed;
+    private bool changed,replaced;
+    internal void Replaced()=>replaced=true;
 
     internal RouteRun(Application app,AssemblyDocument parent,AssemblyDocument existing,ComponentOccurrence? owner,Action? trim=null)
     {
@@ -119,6 +121,9 @@ internal sealed class RouteRun : IDisposable
         history.Push(new Placement(source,outlet,def.Occurrences.Count,def.Constraints.Count));
     }
     internal bool CanUndo=>history.Count>0;
+    internal AssemblyDocument? Document=>route;
+    // Reroute From without a new part must leave the route untouched.
+    internal bool Pending=>trim!=null;
     internal bool Detached=>route==null;
     // Finish leaves saving to the user when the route already had changes of their own.
     internal bool Unsaved=>reopened && unsaved && changed;
@@ -244,6 +249,7 @@ internal sealed class RouteRun : IDisposable
     internal void Update(bool save=false)
     {
         if(route==null) return;
+        if(save && replaced) changed=true;
         updateFailed=true;
         if((route.RequiresUpdate && !route.Update2(false)) || (parent.RequiresUpdate && !parent.Update2(false)))
             throw new InvalidOperationException("Check the route constraints before continuing.");

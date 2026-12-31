@@ -25,6 +25,8 @@ internal sealed class RoutePanel : RoutingWindow
     private readonly Button[] angles, connect, proceed;
     private readonly Dictionary<Kind, Button> kinds = new();
     private readonly CheckBox center = new() { Text = "Use Content Center", AccessibleName = "Use Content Center" };
+    private readonly CheckBox swap = new() { Text = "Replace fittings from Content Center on Finish", AccessibleName = "Replace on Finish", Checked = true };
+    internal bool ReplaceOnFinish => swap.Checked;
     private TextBox? lastField;
 
     private Step step;
@@ -131,6 +133,7 @@ internal sealed class RoutePanel : RoutingWindow
         foreach (Kind k in Enum.GetValues<Kind>()) kinds.Add(k, Action(k.ToString(), () => Choose(k)));
         undo = Action("Undo", () => UndoRequested?.Invoke());
         Controls.Add(center);
+        Controls.Add(swap);
         back = Action("Back", () =>
         {
             if (step == Step.Start) FlipRequested?.Invoke();
@@ -213,6 +216,7 @@ internal sealed class RoutePanel : RoutingWindow
                 Row((kinds[Kind.Straight], 16, 106), (kinds[Kind.Elbow], 127, 106), (kinds[Kind.Reducer], 238, 106));
                 Row((kinds[Kind.Tee], 16, 106), (kinds[Kind.Flange], 127, 106), (kinds[Kind.Gasket], 238, 106));
                 Put(center, 16, 220, 28, 2); Put(undo, 238, 106, 34); y += 44;
+                if (Continuing) { Put(swap, 16, 328, 28); y += 34; }
                 if (Continuing) Row((finish, 153, 91), (cancel, 249, 95)); else Row((back, 16, 106), (cancel, 249, 95));
                 back.Text = "Back";
                 Text = "Routing — " + (Continuing ? "Free end" : "First component");
@@ -265,7 +269,7 @@ internal sealed class RoutePanel : RoutingWindow
                 break;
         }
         foreach (var control in new Control[] { message, note, routeLabel, routeName, sizeLabel, sizes, left, right, connectLabel, continueLabel, shortRadius, longRadius, rollLabel, roll, rotate,
-                memberName, inletLabel, inlets, exitLabel, exits, undo, center, back, primary, finish, cancel }
+                memberName, inletLabel, inlets, exitLabel, exits, undo, center, swap, back, primary, finish, cancel }
             .Concat(connect).Concat(proceed).Concat(angles).Concat(kinds.Values).Concat(fields.Values.SelectMany(f => new Control[] { f.Label, f.Box })))
             control.Visible = used.Contains(control);
         FitPage(y + 8);
@@ -482,7 +486,7 @@ internal sealed class RoutePanel : RoutingWindow
         if (step == Step.Member) { UpdateMember(); return; }
         if (step != Step.Fitting) return;
         string? error = null;
-        try { Preview = Build(); }
+        try { Preview = Build(); Preview.Standard = Selected?.Row.Standard ?? ""; }
         catch (ArgumentException ex) { Preview = null; error = ex.Message; }
         primary.Enabled = Preview != null;
 

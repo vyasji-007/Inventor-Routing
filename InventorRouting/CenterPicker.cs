@@ -77,13 +77,22 @@ internal sealed class CenterPicker : Form
     }
 
     // Inventor returns the existing file when this member was already created.
-    internal static CatalogMember Retrieve(App app, string familyId, string rowId)
+    internal static CatalogMember Retrieve(App app, string familyId, string rowId, Dictionary<string, Inventor.ContentFamily>? opened = null)
     {
-        if (app.ContentCenter.GetContentObject(familyId) is not Inventor.ContentFamily family)
-            throw new InvalidOperationException("This family is not in the Content Center of the active project.");
+        if (opened == null || !opened.TryGetValue(familyId, out var family))
+        {
+            family = app.ContentCenter.GetContentObject(familyId) as Inventor.ContentFamily ??
+                throw new InvalidOperationException("This family is not in the Content Center of the active project.");
+            opened?.Add(familyId, family);
+        }
+        // Asking for the row directly avoids reading a long size table.
         Inventor.ContentTableRow? row = null;
-        foreach (Inventor.ContentTableRow r in family.TableRows)
-            if (r.ContentIdentifier == rowId) { row = r; break; }
+        try { row = app.ContentCenter.GetContentObject(rowId) as Inventor.ContentTableRow; }
+        catch (System.Runtime.InteropServices.COMException ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+        if (row != null && row.ContentIdentifier != rowId) row = null;
+        if (row == null)
+            foreach (Inventor.ContentTableRow r in family.TableRows)
+                if (r.ContentIdentifier == rowId) { row = r; break; }
         if (row == null || row.IsSuppressed) throw new InvalidOperationException("This size changed in Content Center. Click Update Content Center.");
         string file = family.CreateMember(row, out var failure, out string message, Inventor.ContentMemberRefreshEnum.kDoNotRefreshOutOfDateParts, false);
         if (failure != Inventor.MemberManagerErrorsEnum.kMemberManagerNoError || string.IsNullOrEmpty(file))

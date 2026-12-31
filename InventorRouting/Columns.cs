@@ -37,7 +37,7 @@ internal static class Columns
     // Millimetres, whatever unit the column uses.
     private static double? Length(string text, string units) => Sizes.Number(text) * units.Trim().ToLowerInvariant() switch
     { "cm" => 10, "m" => 1000, "in" or "inch" or "\"" => 25.4, "ft" => 304.8, _ => 1 };
-    private static double? Millimetres(string text, string units) => Length(text, units) is double v ? Math.Round(v, 3) : null;
+    internal static double? Millimetres(string text, string units) => Length(text, units) is double v ? Math.Round(v, 3) : null;
 
     // "50", "DN 50", "DN50/40" and "50x40" all start with the main DN.
     private static int? DN(string text, int position)
@@ -61,7 +61,8 @@ internal static class Columns
         int?[] main = table.Rows.Select((_, i) => dn.Text == null ? null : DN(dn.Text[i], 0)).ToArray();
         int?[] side = table.Rows.Select((_, i) => dn2.Text != null ? DN(dn2.Text[i], 0) : dn.Text == null || !two ? null : DN(dn.Text[i], 1)).ToArray();
 
-        var lengths = all.Where(c => c.Column != dn.Column && c.Column != dn2.Column)
+        // A second DN column that repeats the first is still a DN, never an outside diameter.
+        var lengths = all.Where(c => named.All(d => d.Column != c.Column))
             .Select(c => (c.Column, MM: c.Text.Select(t => Millimetres(t, c.Column.Units)).ToArray()))
             .Where(c => c.MM.Count(v => v > 0) >= count * .8).ToArray();
         // Known sizes weigh more than the heading. A flange also has a large diameter called D.

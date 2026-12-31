@@ -1,4 +1,4 @@
-# Routing 2.1
+# Routing 2.2
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange and Gasket. Content Center is not needed.
 
@@ -24,6 +24,17 @@
 
 **Routing Library** shows the saved list and lets you correct the columns of a family.
 
+## Replace fittings on Finish
+
+When **Replace fittings from Content Center on Finish** is checked, Finish replaces every fabricated Elbow, Tee and Reducer of the route. It is checked at every start and needs **Update Content Center** once.
+
+- The size comes from the saved list, by standard and OD, then wall, angle and length. Content Center is not searched.
+- Each different size is created once. All fittings are then replaced together, and the assemblies are updated at the end.
+- When a Content Center part has another length, the pipe next to it is adjusted and the rest of the route stays in place. Without such a pipe the fitting stays fabricated.
+- A message lists the fittings that stay fabricated, with the reason, differences in wall thickness, and the time taken.
+- Straights, flanges and gaskets are not replaced. The fabricated files stay in the folder.
+- For an older route, use Continue Route and then Finish.
+
 ## Other commands
 
 - **Edit Route Part** changes the dimensions of a placed part.
@@ -39,7 +50,7 @@ Continue Route and Insert Inline need a route that is placed once, directly in t
 
 ## What was checked
 
-Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Continue Route, the new Insert Inline positions, Flange, Gasket and the Content Center option still need a check in Inventor.
+Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket and the Content Center option still need a check in Inventor.
 
 ## Build and install
 

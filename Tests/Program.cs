@@ -89,6 +89,7 @@ internal static class Program
                 SampleTest(root);
                 ScanTest(root + " b", args.FirstOrDefault());
                 ContinueTest.Run(folder);
+                ReplaceTest.Swaps();
             }
             if (half != "library") RouteTest.Run(folder ?? "");
             return 0;
@@ -139,6 +140,7 @@ internal static class Program
             {
                 Run(library, App(Node("Top", "", all.Select(a => a.Family).ToArray())));
                 Same(samples.Length, library.Families.Count, "Families saved in style " + s);
+                ReplaceTest.Matches(library);
                 foreach (var (x, f) in all)
                 {
                     var saved = library.Families.Single(e => e.Name == f.DisplayName);
