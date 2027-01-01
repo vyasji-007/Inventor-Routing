@@ -11,7 +11,7 @@ namespace Routing;
 internal sealed class RoutePanel : RoutingWindow
 {
     private enum Step { Start, Next, Fitting, Member }
-    private enum Entry { Length, Angle, Radius, StraightEnd, OutletOD, Run, Height, PipeOD, Bore, FlangeOD, Thickness, GasketID, GasketOD }
+    private enum Entry { Length, Angle, Radius, StraightEnd, OutletOD, Run, Height, PipeOD, Bore, FlangeOD, Thickness, GasketID, GasketOD, Distance, BaseOD }
     internal const string Custom = "Custom dimension";
     private static readonly Color Ink = Color.FromArgb(24, 46, 62), Accent = Color.FromArgb(0, 95, 123);
     private static readonly double[] Angles = { 22.5, 30, 45, 60, 90, 135, 180 };
@@ -37,9 +37,19 @@ internal sealed class RoutePanel : RoutingWindow
     private bool filling, eccentric, faceFirst;
     private int from = 1, to = 2;
     private string lastLength = "";
+    private bool ownHeight;
 
     internal event Action? FinishRequested, FlipRequested, PreviewChanged, UndoRequested;
     internal event Action<Segment>? CreateRequested;
+    // True keeps the free end of the route where it is.
+    internal event Action<Segment, bool>? OletRequested;
+    // The pipe at the free end, when an olet can go on it.
+    internal HostPipe? Host { get; set; }
+    // Add Olet starts here instead of at a free end.
+    internal Connection? OnlyOlet { get; set; }
+    private bool Single => port != null && ReferenceEquals(port, OnlyOlet);
+    internal bool Paused { get; private set; }
+    private string title = "";
     internal event Action<string>? CenterRequested;
     internal event Action<CatalogPlacement>? PlaceRequested;
     internal bool Continuing { get; private set; }
@@ -138,6 +148,7 @@ internal sealed class RoutePanel : RoutingWindow
         back = Action("Back", () =>
         {
             if (step == Step.Start) FlipRequested?.Invoke();
+            else if (Single) Close();
             else Show(step == Step.Next ? Step.Start : Step.Next);
         });
         primary = Action("", Advance);
@@ -215,7 +226,7 @@ internal sealed class RoutePanel : RoutingWindow
                 Put(message, 16, 328, 52); y += 56;
                 bottom = y;
                 Row((kinds[Kind.Straight], 16, 106), (kinds[Kind.Elbow], 127, 106), (kinds[Kind.Reducer], 238, 106));
-                Row((kinds[Kind.Tee], 16, 106), (kinds[Kind.Flange], 127, 106), (kinds[Kind.Gasket], 238, 106));
+                Row((kinds[Kind.Tee], 16, 79), (kinds[Kind.Flange], 99, 79), (kinds[Kind.Gasket], 182, 79), (kinds[Kind.Olet], 265, 79));
                 Put(center, 16, 220, 28, 2); Put(undo, 238, 106, 34); y += 44;
                 if (Continuing) { Put(swap, 16, 328, 28); y += 34; }
                 if (Continuing) Row((finish, 153, 91), (cancel, 249, 95)); else Row((back, 16, 106), (cancel, 249, 95));
@@ -223,7 +234,7 @@ internal sealed class RoutePanel : RoutingWindow
                 Text = "Routing — " + (Continuing ? "Free end" : "First component");
                 break;
             case Step.Fitting:
-                if (kind != Kind.Straight) { Put(sizeLabel, 16, 50, 24, 3); Put(sizes, 68, 276, 28); y += 36; }
+                Put(sizeLabel, 16, 50, 24, 3); Put(sizes, 68, 276, 28); y += 36;
                 if (kind is Kind.Reducer or Kind.Flange)
                 {
                     left.Text = kind == Kind.Reducer ? "Concentric" : "Weld to pipe";
@@ -249,11 +260,12 @@ internal sealed class RoutePanel : RoutingWindow
                     }
                     if (entry == Entry.Radius) { Put(shortRadius, 16, 160, 30); Put(longRadius, 184, 160, 30); y += 38; }
                 }
-                if (kind is Kind.Elbow or Kind.Reducer or Kind.Tee) Turning();
+                if (kind is Kind.Elbow or Kind.Reducer or Kind.Tee or Kind.Olet) Turning();
+                rollLabel.Text = kind == Kind.Olet ? "Angle (°)" : "Roll (°)";
                 Put(note, 16, 328, 52); y += 56;
                 bottom = y;
                 Row((back, 16, 130), (primary, 155, 189));
-                back.Text = "Back";
+                back.Text = Single ? "Cancel" : "Back";
                 primary.Text = "Create " + (kind == Kind.Straight ? "Straight" : kind.ToString().ToLowerInvariant());
                 Text = "Routing — " + kind;
                 break;
@@ -262,6 +274,7 @@ internal sealed class RoutePanel : RoutingWindow
                 Put(inletLabel, 16, 328, 21); y += 22; Put(inlets, 16, 328); y += 36;
                 Put(exitLabel, 16, 328, 21); y += 22; Put(exits, 16, 328); y += 36;
                 Turning();
+                rollLabel.Text = "Roll (°)";
                 Put(note, 16, 328, 86); y += 90;
                 bottom = y;
                 Row((back, 16, 130), (primary, 155, 189));
@@ -273,12 +286,14 @@ internal sealed class RoutePanel : RoutingWindow
                 memberName, inletLabel, inlets, exitLabel, exits, undo, center, swap, back, primary, finish, cancel }
             .Concat(connect).Concat(proceed).Concat(angles).Concat(kinds.Values).Concat(fields.Values.SelectMany(f => new Control[] { f.Label, f.Box })))
             control.Visible = used.Contains(control);
+        title = Text;
+        ShowTitle();
         FitPage(y + 8);
 
         primary.Enabled = port?.CanCreate == true;
         back.Enabled = port != null;
         // A pipe or bend cannot follow a flange face directly.
-        foreach (var (k, button) in kinds) button.Enabled = port?.CanCreate == true && (port.Joint == null || k is Kind.Flange or Kind.Gasket);
+        foreach (var (k, button) in kinds) button.Enabled = port?.CanCreate == true && !Single && (k == Kind.Olet ? Host != null : port.Joint == null || k is Kind.Flange or Kind.Gasket);
         roll.Text = "0";
         if (step == Step.Fitting) Begin();
         if (step == Step.Member) BeginMember();
@@ -300,7 +315,8 @@ internal sealed class RoutePanel : RoutingWindow
         Kind.Tee => new[] { (Entry.OutletOD, from == 3 ? "Run OD (mm)" : "Branch OD (mm)"), (Entry.Run, "Run length (mm)"), (Entry.Height, "Branch height (mm)") },
         Kind.Flange => new[] { (Entry.PipeOD, "Pipe OD (mm)"), (Entry.Bore, "Bore (mm)"), (Entry.FlangeOD, "Flange OD (mm)"), (Entry.Length, "Overall length (mm)"), (Entry.Thickness, "Flange thickness (mm)") },
         Kind.Gasket => new[] { (Entry.GasketID, "Gasket ID (mm)"), (Entry.GasketOD, "Gasket OD (mm)"), (Entry.Thickness, "Thickness (mm)") },
-        _ => new[] { (Entry.Length, "Length (mm)") }
+        Kind.Olet => new[] { (Entry.Distance, "Distance along pipe (mm)"), (Entry.OutletOD, "Olet OD (mm)"), (Entry.Bore, "Olet ID (mm)"), (Entry.BaseOD, "Base OD on pipe (mm)"), (Entry.Height, "Height above pipe (mm)") },
+        _ => new[] { (Entry.Length, "Length (mm)"), (Entry.PipeOD, "Pipe OD (mm)"), (Entry.Bore, "Pipe ID (mm)") }
     };
 
     private double OD => port!.OD!.Value * 10;
@@ -335,6 +351,7 @@ internal sealed class RoutePanel : RoutingWindow
             case Kind.Straight: fields[Entry.Length].Box.Text = lastLength; break;
             case Kind.Elbow: Set(Entry.Angle, 90); Set(Entry.Radius, OD * 1.5); Set(Entry.StraightEnd, 0); break;
             case Kind.Tee: Set(Entry.OutletOD, OD); Set(Entry.Run, OD * 2); Set(Entry.Height, OD); break;
+            case Kind.Olet: Set(Entry.Distance, Host!.Length * 5); ownHeight = false; break;
             case Kind.Gasket: Set(Entry.GasketID, ID); Set(Entry.GasketOD, OD); break;
         }
     }
@@ -346,7 +363,8 @@ internal sealed class RoutePanel : RoutingWindow
         Kind.Tee => Table.Tees(OD),
         Kind.Flange => Table.Flanges(OD, faceFirst ? port!.Joint ?? new Joint(OD, ID) : null),
         Kind.Gasket => Table.Gaskets(OD, ID, port!.Joint),
-        _ => Array.Empty<Option>()
+        Kind.Olet => Table.Olets(Host!.Start.OD!.Value * 10, Host.Start.ID!.Value * 10),
+        _ => Table.Pipes(OD, ID)
     };
 
     // Fill the list with the rows that fit the connected end and start from the first one.
@@ -360,10 +378,13 @@ internal sealed class RoutePanel : RoutingWindow
         filling = false;
         Apply(sizes.SelectedItem as Option);
         if (kind == Kind.Straight) { fields[Entry.Length].Box.Focus(); fields[Entry.Length].Box.SelectAll(); }
+        else if (kind == Kind.Olet) { fields[Entry.Distance].Box.Focus(); fields[Entry.Distance].Box.SelectAll(); }
         else sizes.Focus();
     }
 
-    private Option? Selected => kind == Kind.Straight ? null : sizes.SelectedItem as Option;
+    private Option? Selected => sizes.SelectedItem as Option;
+    // The table wall, or the wall of the connected pipe when the table has none.
+    private double Inside(Option option) => option.Wall is double t ? option.OD - 2 * t : Segment.Bore(kind == Kind.Olet ? Host!.Start : port!, option.OD / 10) * 10;
     private static bool Clamp(Fitting row) => row.Standard == "DIN 32676";
 
     private void Apply(Option? option)
@@ -387,6 +408,12 @@ internal sealed class RoutePanel : RoutingWindow
                     // The sheet has no disc thickness. This starting value changes only the look.
                     Set(Entry.Thickness, row.Thickness ?? (Clamp(row) ? 3 : 10));
                     break;
+                case Kind.Straight: Set(Entry.PipeOD, option.OD); Set(Entry.Bore, Inside(option)); break;
+                case Kind.Olet: 
+                    Set(Entry.OutletOD, option.OD); Set(Entry.Bore, Inside(option)); Set(Entry.BaseOD, Segment.OletBase(Host!.Start.OD!.Value * 10, option.OD));
+                    // The height grows with the size until the user enters one.
+                    if (!ownHeight) Set(Entry.Height, Math.Max(25, Math.Round(option.OD)));
+                    break;
                 case Kind.Gasket: Set(Entry.GasketID, row.Inner); Set(Entry.GasketOD, row.Outer); Set(Entry.Thickness, row.Thickness ?? 2); break;
             }
         }
@@ -400,13 +427,15 @@ internal sealed class RoutePanel : RoutingWindow
         Recalculate();
     }
 
-    private bool Missing(Entry entry) => entry == Entry.Thickness && Selected is Option o && o.Row.Thickness == null;
+    // Values that no table row sets, so that typing them does not make the size a custom one.
+    private bool Missing(Entry entry) => kind == Kind.Straight && entry == Entry.Length || kind == Kind.Olet && entry is Entry.Distance or Entry.Height or Entry.BaseOD || entry == Entry.Thickness && Selected is Option o && o.Row.Thickness == null;
 
     // A typed value that differs from the table turns the page into a custom dimension and keeps the other values.
     private void Typed(Entry entry)
     {
         if (filling || step != Step.Fitting) return;
         if (!Missing(entry)) MakeCustom();
+        if (entry == Entry.Height) ownHeight = true;
         Recalculate();
     }
     private void MakeCustom()
@@ -477,7 +506,8 @@ internal sealed class RoutePanel : RoutingWindow
             Kind.Tee => Segment.Tee(port!, Read(Entry.Run), Read(Entry.Height), Read(Entry.OutletOD), wall, wall2, from, to, turn),
             Kind.Flange => Segment.Flange(port!, Read(Entry.PipeOD), Read(Entry.Bore), Read(Entry.FlangeOD), Read(Entry.Length), Read(Entry.Thickness), faceFirst, option?.Row),
             Kind.Gasket => Segment.Gasket(port!, Read(Entry.GasketID), Read(Entry.GasketOD), Read(Entry.Thickness)),
-            _ => Segment.Straight(port!, Read(Entry.Length))
+            Kind.Olet => Segment.Olet(Host!.Start, Host.Length * 10, Read(Entry.Distance), turn, Read(Entry.OutletOD), Read(Entry.Bore), Read(Entry.Height), Read(Entry.BaseOD)),
+            _ => Segment.Straight(port!, Read(Entry.Length), Read(Entry.PipeOD), Read(Entry.Bore))
         };
     }
 
@@ -487,7 +517,7 @@ internal sealed class RoutePanel : RoutingWindow
         if (step == Step.Member) { UpdateMember(); return; }
         if (step != Step.Fitting) return;
         string? error = null;
-        try { Preview = Build(); Preview.Standard = Selected?.Row.Standard ?? ""; }
+        try { Preview = Build(); if (kind is not (Kind.Straight or Kind.Olet)) Preview.Standard = Selected?.Row.Standard ?? ""; }
         catch (ArgumentException ex) { Preview = null; error = ex.Message; }
         primary.Enabled = Preview != null;
 
@@ -499,7 +529,7 @@ internal sealed class RoutePanel : RoutingWindow
         Highlight(left, !second);
         Highlight(right, second);
         roll.Enabled = rotate.Enabled = kind != Kind.Reducer || eccentric;
-        fields[Entry.PipeOD].Box.ReadOnly = !faceFirst;
+        fields[Entry.PipeOD].Box.ReadOnly = kind == Kind.Flange && !faceFirst;
         if (kind == Kind.Tee) fields[Entry.OutletOD].Label.Text = fields[Entry.OutletOD].Box.AccessibleName = from == 3 ? "Run OD (mm)" : "Branch OD (mm)";
         for (int i = 0; i < 3; i++)
         {
@@ -507,15 +537,18 @@ internal sealed class RoutePanel : RoutingWindow
             Highlight(proceed[i], i + 1 == to);
             proceed[i].Enabled = i + 1 != from;
         }
-        note.ForeColor = error == null ? Accent : Color.Firebrick;
-        note.Text = error ?? Hint();
+        bool mismatch = error == null && kind == Kind.Straight && !Connection.MatchingOD(Preview!.InletOD, port.OD!.Value);
+        note.ForeColor = error == null && !mismatch ? Accent : Color.Firebrick;
+        note.Text = error ?? (mismatch ? $"OD CHANGE   {Mm(port.OD)} → {Mm(Preview!.InletOD)}. {(Preview.Touches ? "The pipes meet with a step." : "The pipe walls do not touch.")} Place a Reducer first for a proper joint." : Hint());
         PreviewChanged?.Invoke();
     }
 
     private string Hint()
     {
         var row = Selected?.Row;
-        string size = kind == Kind.Straight ? "" : row != null ? "From your table. Type any other value to make it custom. " :
+        if (kind == Kind.Straight) return "";
+        if (kind == Kind.Olet) return $"The distance runs from the marked start of {Host!.Name} to the olet center. The pipe gets a hole with the olet ID, and the base closes it all around.";
+        string size = row != null ? "From your table. Type any other value to make it custom. " :
             sizes.Items.Count == 1 ? "Your table has no row for this end. Enter your own dimensions. " : "Custom dimension. ";
         return size + kind switch
         {
@@ -532,7 +565,7 @@ internal sealed class RoutePanel : RoutingWindow
     {
         if (port?.CanCreate != true) return;
         Note = "";
-        if (center.Checked && next != Kind.Straight)
+        if (center.Checked && next is not (Kind.Straight or Kind.Olet))
         {
             // Return to the Inventor message loop before opening a modal window.
             BeginInvoke(new Action(() => { if (!IsDisposed && step == Step.Next) CenterRequested?.Invoke(next.ToString()); }));
@@ -550,7 +583,8 @@ internal sealed class RoutePanel : RoutingWindow
         if (step == Step.Member) { if (Placement != null) PlaceRequested?.Invoke(Placement); return; }
         if (step != Step.Fitting || Preview == null) return;
         if (kind == Kind.Straight) lastLength = fields[Entry.Length].Box.Text;
-        CreateRequested?.Invoke(Preview);
+        if (kind == Kind.Olet) OletRequested?.Invoke(Preview, !Single);
+        else CreateRequested?.Invoke(Preview);
     }
 
     internal void DisplayMember(CatalogMember selected, string warning = "")
@@ -611,13 +645,33 @@ internal sealed class RoutePanel : RoutingWindow
         Continuing = continuing;
         outer.Text = Mm(port.OD);
         inner.Text = Mm(port.ID);
-        Show(continuing ? Step.Next : Step.Start);
+        if (Single && Host != null)
+        {
+            kind = Kind.Olet;
+            Show(Step.Fitting);
+        }
+        else Show(continuing ? Step.Next : Step.Start);
+    }
+
+    // While paused, Inventor belongs to the user. Every value stays in the window.
+    internal void Pause(bool paused)
+    {
+        if (Paused == paused || IsDisposed) return;
+        Paused = paused;
+        ShowTitle();
+        if (!paused && port == null) message.Text = "Select a circular edge on a flat, hollow end.";
+    }
+    private const string Waiting = "Paused. Measure or work in Inventor. Click this window to continue.";
+    private void ShowTitle()
+    {
+        Text = title + (Paused ? "  (paused)" : "");
+        if (Paused) message.Text = Waiting;
     }
 
     internal void Legend(string legend)
     {
         if (port == null) return;
-        message.Text = Note.Length > 0 ? Note :
+        message.Text = Note.Length > 0 ? Note : Paused ? Waiting :
             !port.CanCreate ? "Select an end with two concentric circular edges." :
             step == Step.Next && port.Joint != null ? (port.Joint.Gasketed ? "Gasket face. Choose Flange to close the joint." : "Flange face. Choose Gasket or the mating Flange.") :
             step == Step.Next && !Continuing ? "Choose a Straight or a fitting." :

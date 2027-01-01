@@ -11,7 +11,7 @@ internal static class RouteTest
     private static void Near(double want, double got, string text) => Check(Math.Abs(want - got) < 1e-6, $"{text}: expected {want}, got {got}");
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
-    private static Connection Port(double od, double id, Joint? joint = null, XYZ center = default, XYZ? direction = null)
+    internal static Connection Port(double od, double id, Joint? joint = null, XYZ center = default, XYZ? direction = null)
     {
         var port = (Connection)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Connection));
         void Put(string name, object? value) => (typeof(Connection).GetField(name, Any) ?? typeof(Connection).GetField($"<{name}>k__BackingField", Any))!.SetValue(port, value);
@@ -20,12 +20,12 @@ internal static class RouteTest
         return port;
     }
     private static IEnumerable<Control> Shown(RoutePanel p) => p.Controls.Cast<Control>().Where(c => c.Visible);
-    private static T Find<T>(RoutePanel p, string name) where T : Control => Shown(p).OfType<T>().Single(c => c.Text == name && c is not TextBox and not ComboBox || c.AccessibleName == name);
-    private static void Click(RoutePanel p, string text) { var b = Find<Button>(p, text); Check(b.Enabled, text + " is disabled"); b.PerformClick(); }
+    internal static T Find<T>(RoutePanel p, string name) where T : Control => Shown(p).OfType<T>().Single(c => c.Text == name && c is not TextBox and not ComboBox || c.AccessibleName == name);
+    internal static void Click(RoutePanel p, string text) { var b = Find<Button>(p, text); Check(b.Enabled, text + " is disabled"); b.PerformClick(); }
     private static ComboBox Sizes(RoutePanel p) => Find<ComboBox>(p, "Size");
     private static string Box(RoutePanel p, string name) => Find<TextBox>(p, name).Text;
-    private static Label NoteOf(RoutePanel p) => (Label)typeof(RoutePanel).GetField("note", Any)!.GetValue(p)!;
-    private static void Shot(RoutePanel p, string folder, string name)
+    internal static Label NoteOf(RoutePanel p) => (Label)typeof(RoutePanel).GetField("note", Any)!.GetValue(p)!;
+    internal static void Shot(RoutePanel p, string folder, string name)
     {
         if (folder.Length == 0) return;
         p.Location = default;
@@ -34,7 +34,7 @@ internal static class RouteTest
         using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(p.Left, p.Top, 0, 0, image.Size);
         image.Save(System.IO.Path.Combine(folder, name + ".png"));
     }
-    private static void Layout(RoutePanel p, string page)
+    internal static void Layout(RoutePanel p, string page)
     {
         var all = Shown(p).ToArray();
         foreach (var c in all)

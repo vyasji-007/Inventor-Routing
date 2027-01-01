@@ -308,6 +308,7 @@ public sealed partial class Server
         var origins = parts.Select(p => Move(default, p.Transformation)).ToArray();
         var names = parts.Select(p => p.Name).ToArray();
         int constraints = def.Constraints.Count, attachments = owner?.Constraints.Count ?? 0;
+        var pierced = new List<ComponentOccurrence>();
         bool drawing = app.ScreenUpdating, opposed = anchored?.Anchor!.Insert.AxesOpposed ?? true;
         app.ScreenUpdating = false;
         var tx = app.TransactionManager.StartTransaction(anchored != null ? (_Document)top : (_Document)route, "Replace fittings");
@@ -321,9 +322,17 @@ public sealed partial class Server
             {
                 int i = Array.IndexOf(names, name);
                 var part = CheckPipe(route, parts[i]);
+                if (SeatsOn(route, parts[i]).Length > 0) { Holes.Close(app, parts[i]); pierced.Add(parts[i]); }
                 ((PartComponentDefinition)parts[i].Definition).Parameters["StraightLength"].Value = change.Length;
                 if (!part.Update2(false)) throw new InvalidOperationException("A pipe could not be adjusted.");
                 changed.Add(part);
+                // The ends of the pipe move, but the olets on it stay where they are.
+                foreach (var seat in SeatsOn(route, parts[i]))
+                {
+                    double at = seat.Distance - change.Start;
+                    if (at < seat.Radius - 1e-6 || at + seat.Radius > change.Length + 1e-6) throw new InvalidOperationException($"{seat.Item.Name} is too close to the end of its pipe.");
+                    if (Math.Abs(change.Start) >= 1e-6) seat.Move(at);
+                }
                 if (Math.Abs(change.Start) < 1e-6) continue;
                 origins[i] += change.Pipe.Direction * change.Start;
                 var pose = parts[i].Transformation;
@@ -347,6 +356,7 @@ public sealed partial class Server
                 origins[Array.IndexOf(names, t.Name)] = t.Swap!.At(default);
             }
             if (!route.Update2(false)) throw new InvalidOperationException("The route did not update.");
+            foreach (var pipe in pierced) Holes.Sync(app, route, pipe);
 
             // New edges on replaced fittings and adjusted pipes. Everything else keeps its edge.
             object Edge(Link link, Side side)

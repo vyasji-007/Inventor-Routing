@@ -103,7 +103,8 @@ public sealed partial class Server
         var before=new List<InsertPoint>();
         var ends=new List<InsertPoint>();
         var used=new List<XYZ>();
-        bool incoming=false;
+        // An olet hangs on its pipe, so its only end leads outward.
+        bool incoming=Kind(item)=="Olet";
         string Size(Connection port)=>$"   ·   OD {port.OD*10:0.###} mm";
         foreach(var joint in item.Constraints.Cast<AssemblyConstraint>().OfType<InsertConstraint>().Where(c=>!c.Suppressed))
         {
@@ -281,6 +282,8 @@ public sealed partial class Server
         (double First,double Second) cut,bool keep)
     {
         var part=CheckPipe(route,straight);
+        var moved=SeatsOn(route,straight).Select(s=>(Seat:s,At:AfterCut(pipe.Length,cut.First,cut.Second,s.Distance,s.Radius,s.Item.Name)))
+            .Where(s=>s.At!=null).ToArray();
         var builder=new RouteBuilder(app);
         var path=RouteBuilder.NextPath(System.IO.Path.GetDirectoryName(route.FullFileName)!,"Straight");
         // Saving a file inside the assembly transaction is not safe, so the rest of the pipe is created first.
@@ -289,13 +292,22 @@ public sealed partial class Server
         try
         {
             placed=Modify(top,route,"Insert in pipe",()=>{
+                bool olets=SeatsOn(route,straight).Length>0;
+                if(olets) Holes.Close(app,straight);
                 var length=((PartComponentDefinition)straight.Definition).Parameters["StraightLength"];
                 length.Value=cut.First;
                 if(!part.Update2(false) || !route.Update2(false)) throw new InvalidOperationException("The pipe could not be shortened.");
                 var end=Connection.Read(RouteBuilder.RimAt(straight,pipe.Start+pipe.Direction*cut.First,pipe.OD,pipe.Direction),true);
                 var outlet=builder.PlaceCatalog(route,placement.On(end));
                 var tail=builder.Place(route,Segment.Rest(outlet,cut.Second,pipe.OD,pipe.ID),path,false);
+                var second=tail.CheckedEdge().ContainingOccurrence;
+                foreach(var (seat,at) in moved) Rehost(route,seat,second,at!.Value);
                 if(pipe.Next!=null) Reconnect(route,pipe.Next,tail);
+                if(olets)
+                {
+                    Holes.Sync(app,route,straight);
+                    Holes.Sync(app,route,second);
+                }
                 if(keep && !Same(tail.Center,pipe.Start+pipe.Direction*pipe.Length))
                     throw new InvalidOperationException("The end of the pipe moved.");
             });

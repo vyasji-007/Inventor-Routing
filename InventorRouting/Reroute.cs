@@ -19,12 +19,15 @@ public sealed partial class Server
         var parts=def.Occurrences.Cast<ComponentOccurrence>().ToDictionary(o=>o.Name);
         var constraints=def.Constraints.Cast<AssemblyConstraint>().ToArray();
         var inserts=constraints.OfType<InsertConstraint>().ToArray();
+        // An olet hangs on its pipe without an insert constraint. It stays or goes together with that pipe.
+        var seats=parts.Values.Select(SeatOf).OfType<FlushConstraint>().ToArray();
         if(parts.Values.Any(p=>!Known.Contains(Kind(p))) ||
-            inserts.Length!=parts.Count-1 || def.Joints.Count!=0 ||
+            inserts.Length+seats.Length!=parts.Count-1 || def.Joints.Count!=0 ||
             constraints.Any(c=>c.Suppressed || c.HealthStatus!=HealthStatusEnum.kUpToDateHealth ||
-                c is not (InsertConstraint or AngleConstraint)))
+                c is not (InsertConstraint or AngleConstraint) && !(c is MateConstraint or FlushConstraint && Kind(c.AffectedOccurrenceTwo)=="Olet")))
             throw new InvalidOperationException("Use a connected, unsuppressed route with only Routing parts and constraints.");
-        var links=inserts.Select(c=>(From:c.AffectedOccurrenceOne.Name,To:c.AffectedOccurrenceTwo.Name)).ToArray();
+        var links=inserts.Select(c=>(From:c.AffectedOccurrenceOne.Name,To:c.AffectedOccurrenceTwo.Name))
+            .Concat(seats.Select(c=>(From:c.AffectedOccurrenceOne.Name,To:c.AffectedOccurrenceTwo.Name))).ToArray();
         if(links.Any(e=>!parts.ContainsKey(e.From) || !parts.ContainsKey(e.To)))
             throw new InvalidOperationException("Unresolved route joint.");
         var after=inserts.Where(c=>c.AffectedOccurrenceOne.Name==kept.Name).ToArray();

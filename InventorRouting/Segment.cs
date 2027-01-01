@@ -2,13 +2,14 @@ using System;
 
 namespace Routing;
 
-internal enum Kind { Straight, Elbow, Reducer, Tee, Flange, Gasket }
+internal enum Kind { Straight, Elbow, Reducer, Tee, Flange, Gasket, Olet }
 
 // One end of a fabricated part in part coordinates. The normal points out of the part.
 internal readonly record struct PartEnd(XYZ Center, XYZ Normal, double OD, double ID, int Number);
 
 // The dimensions of one fabricated part. Arguments are millimetres, properties are centimetres as in Inventor.
 // The part's local Z enters at the connected end. A bend, branch or offset points along local X.
+// An olet is measured from the start of its pipe instead: its origin lies on the pipe axis, local Z follows the pipe and local X points out of it.
 internal sealed class Segment
 {
     internal Kind Kind { get; }
@@ -25,6 +26,13 @@ internal sealed class Segment
     internal double Offset { get; private init; }
     internal double Thickness { get; private init; }
     internal bool FaceFirst { get; private init; }
+    // Olet: the outside of the pipe it sits on, its height above that surface and its place from the start of the pipe.
+    internal double PipeOD { get; private init; }
+    internal double Distance { get; private init; }
+    // Olet: the wide base on the pipe, and the rounding between the two (cm). The base narrows to the outlet in a cone.
+    internal double BaseOD { get; private init; }
+    internal double Blend { get; private init; }
+    internal const double Shoulder = .35, Neck = .7;
     // Tee ports: 1 and 2 are the ends of the run, 3 is the branch in its middle.
     internal double BranchHeight { get; private init; }
     internal int FromPort { get; private init; } = 1;
@@ -43,19 +51,22 @@ internal sealed class Segment
     internal bool EntersBranch => FromPort == 3;
     internal bool RequiresRoll => Kind is Kind.Elbow or Kind.Tee || Offset > 0;
     internal double Crossing => EntersBranch ? BranchHeight : Size / 2;
-    internal XYZ Turn(XYZ v) => LocalX * v.X + Inlet.Direction.Cross(LocalX) * v.Y + Inlet.Direction * v.Z;
-    internal XYZ World(XYZ p) => Inlet.Center + Turn(p);
+    internal XYZ Axis => Kind == Kind.Olet ? Inlet.Direction * -1 : Inlet.Direction;
+    internal XYZ Origin => Inlet.Center + Axis * Distance;
+    internal XYZ Turn(XYZ v) => LocalX * v.X + Axis.Cross(LocalX) * v.Y + Axis * v.Z;
+    internal XYZ World(XYZ p) => Origin + Turn(p);
     internal XYZ End => World(Exit.Center);
     internal XYZ OutletDirection => Turn(Exit.Normal);
-    internal PartEnd Exit => Kind == Kind.Tee ? Array.Find(Ends, e => e.Number == ToPort) : Ends[1];
+    internal PartEnd Exit => Kind == Kind.Tee ? Array.Find(Ends, e => e.Number == ToPort) : Ends[^1];
     internal XYZ ArcPoint(double a) => World(new XYZ(Size * (1 - Math.Cos(a)), 0, StraightEnd + Size * Math.Sin(a)));
 
-    // The first end is the inlet.
+    // The first end is the inlet. An olet has only its outlet, because its base is not flat.
     internal PartEnd[] Ends
     {
         get
         {
             XYZ x = new(1, 0, 0), z = new(0, 0, 1);
+            if (Kind == Kind.Olet) return new[] { new PartEnd(x * (PipeOD / 2 + Size), x, OutletOD, OutletID, 1) };
             var inlet = new PartEnd(default, z * -1, InletOD, InletID, Kind == Kind.Tee ? FromPort : 1);
             if (Kind == Kind.Elbow)
             {
@@ -68,7 +79,7 @@ internal sealed class Segment
         }
     }
 
-    // Volume of the solid, or null for a tee.
+    // Volume of the solid, or null for a tee or an olet.
     internal double? Volume
     {
         get
@@ -78,7 +89,7 @@ internal sealed class Segment
             double Cone(double a, double b) => Math.PI * Size * (a * a + a * b + b * b) / 12;
             return Kind switch
             {
-                Kind.Tee => null,
+                Kind.Tee or Kind.Olet => null,
                 Kind.Elbow => Ring(InletOD, InletID, Size * AngleRadians + 2 * StraightEnd),
                 Kind.Reducer => Cone(InletOD, OutletOD) - Cone(InletID, OutletID),
                 Kind.Flange => Ring(Math.Min(InletOD, OutletOD), InletID, Size - Thickness) + Ring(Math.Max(InletOD, OutletOD), InletID, Thickness),
@@ -91,24 +102,59 @@ internal sealed class Segment
     private static void Require(bool ok, string text) { if (!ok) throw new ArgumentException(text); }
 
     // Bore for an end without a wall in the table: the inlet's wall, or its proportion on a much smaller end.
-    private static double Bore(Connection inlet, double od)
+    internal static double Bore(Connection inlet, double od)
     {
         double id = od - (inlet.OD!.Value - inlet.ID!.Value);
         return id >= od / 2 ? id : od * inlet.ID.Value / inlet.OD.Value;
     }
 
+    private Segment(Kind kind, Connection inlet, XYZ localX) : this(kind, inlet, 0d) => LocalX = localX;
     private Segment(Kind kind, Connection inlet, double roll)
     {
         if (!inlet.CanCreate) throw new InvalidOperationException("Select a flat annular end.");
         if (double.IsNaN(roll) || double.IsInfinity(roll)) throw new ArgumentOutOfRangeException(nameof(roll));
         Kind = kind;
         Inlet = inlet;
-        LocalX = Transverse(inlet.Direction, roll);
+        LocalX = Transverse(Axis, roll);
         InletOD = OutletOD = inlet.OD!.Value;
         InletID = OutletID = inlet.ID!.Value;
     }
 
-    internal static Segment Straight(Connection inlet, double length) => new(Kind.Straight, inlet, 0) { Size = Need(length, "length") };
+    // Without diameters the pipe continues with those of the connected end.
+    internal static Segment Straight(Connection inlet, double length, double? outside = null, double? inside = null)
+    {
+        double size = Need(length, "length"), od = Snap(outside, "pipe OD", inlet.OD!.Value), id = Snap(inside, "pipe ID", inlet.ID!.Value);
+        Require(id < od - 1e-3, "The pipe ID must be smaller than its OD.");
+        return new(Kind.Straight, inlet, 0) { Size = size, InletOD = od, OutletOD = od, InletID = id, OutletID = id };
+    }
+    // False when a changed diameter leaves an open gap around the joint.
+    internal bool Touches => InletID < Inlet.OD!.Value - 1e-3 && InletOD > Inlet.ID!.Value + 1e-3;
+    // The fields show three decimals. A value that was not changed keeps its full precision.
+    private static double Snap(double? mm, string name, double now) => mm is not double v ? now : Math.Abs(Need(v, name) - now) < 1e-4 ? now : v / 10;
+
+    // A short branch on the outside of a pipe, square to its surface. The inlet is the start of that pipe (its length in mm).
+    internal const double LargestOlet = .98;
+    internal static double OletBase(double pipe, double outer) => Math.Max(outer, Math.Min(outer * 1.5, pipe * .8));
+    // The rounding has to end on the pipe, so it is small when the base is almost as wide as the pipe.
+    internal static double Rounding(double pipe, double wide, double height) => Math.Min(Math.Min(height * .25, wide * .15), (pipe - wide) / 2 * .8);
+    // Without the rounding, in case Inventor cannot make it.
+    internal Segment Plain() => new(Kind.Olet, Inlet, LocalX)
+    {
+        Size = Size, Distance = Distance, PipeOD = PipeOD, BaseOD = BaseOD, InletOD = InletOD, OutletOD = OutletOD, InletID = InletID, OutletID = OutletID
+    };
+
+    internal static Segment Olet(Connection pipe, double length, double distance, double angle, double outer, double inner, double height, double wide)
+    {
+        double od = Need(outer, "olet OD"), id = Need(inner, "olet ID"), rise = Need(height, "height above the pipe"), at = Need(distance, "distance along the pipe"), foot = Need(wide, "base OD");
+        Require(id < od - 1e-3, "The olet ID must be smaller than its OD.");
+        Require(od <= pipe.OD!.Value * LargestOlet, "The olet must be smaller than the pipe. Use a Tee for a branch of the same size.");
+        Require(id <= pipe.ID!.Value * LargestOlet, "The olet ID must be smaller than the pipe ID, because it is also the hole in the pipe.");
+        Require(foot >= od - 1e-6, "The base OD cannot be smaller than the olet OD.");
+        Require(foot <= pipe.OD.Value * LargestOlet, "The base must be smaller than the pipe OD.");
+        double blend = Rounding(pipe.OD.Value, foot, rise), reach = foot / 2 + blend;
+        Require(at >= reach - 1e-6 && at <= length / 10 - reach + 1e-6, $"The olet must fit on the pipe. Enter a distance from {reach * 10:0.###} to {length - reach * 10:0.###} mm.");
+        return new(Kind.Olet, pipe, angle) { Size = rise, Distance = at, PipeOD = pipe.OD.Value, BaseOD = foot, Blend = blend, InletOD = od, OutletOD = od, InletID = id, OutletID = id };
+    }
 
     // The rest of a pipe that Insert Inline cuts. It keeps the pipe's own diameters after any component (cm).
     internal static Segment Rest(Connection inlet, double length, double od, double id) =>

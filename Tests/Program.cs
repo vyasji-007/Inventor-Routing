@@ -83,7 +83,7 @@ internal static class Program
         {
             // An optional second argument runs one half, so that both can run side by side.
             string? folder = System.IO.Path.GetDirectoryName(args.FirstOrDefault()), half = args.ElementAtOrDefault(1);
-            if (half != "window")
+            if (half is null or "library")
             {
                 RulesTest();
                 SampleTest(root);
@@ -91,7 +91,8 @@ internal static class Program
                 ContinueTest.Run(folder);
                 ReplaceTest.Swaps();
             }
-            if (half != "library") RouteTest.Run(folder ?? "");
+            if (half is null or "olet") OletTest.Run(folder ?? "");
+            if (half is null or "window") RouteTest.Run(folder ?? "");
             return 0;
         }
         catch (Exception ex) { Console.WriteLine("FAIL " + ex); return 1; }

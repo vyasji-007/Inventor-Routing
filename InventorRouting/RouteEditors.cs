@@ -8,8 +8,8 @@ namespace Routing;
 public sealed partial class Server
 {
     private UserInputEvents input=null!;
-    private ButtonDefinition editPart=null!,insertInline=null!,reroute=null!,continueRoute=null!;
-    private enum Operation { Edit, Insert, Reroute, Continue }
+    private ButtonDefinition editPart=null!,insertInline=null!,reroute=null!,continueRoute=null!,addOlet=null!;
+    private enum Operation { Edit, Insert, Reroute, Continue, Olet }
 
     private ButtonDefinition Button(string title,string id,string help) =>
         app.CommandManager.ControlDefinitions.AddButtonDefinition(title,"Routing."+id,
@@ -21,6 +21,8 @@ public sealed partial class Server
         reroute.OnExecute+=RerouteSelected;
         continueRoute=Button("Continue Route","Continue","Select a routed part with a free end and add more parts to the same route assembly.");
         continueRoute.OnExecute+=ContinueSelected;
+        addOlet=Button("Add Olet","Olet","Place a small branch on the outside of a routed Straight, at any distance and angle, for an instrument or another fitting.");
+        addOlet.OnExecute+=OletSelected;
         editPart=Button("Edit Route Part","Edit","Change the dimensions of a routed part, or the size of a Content Center part.");
         insertInline=Button("Insert Inline","Inline","Insert a component, such as a valve, after any routed part, at an open end, at the route start or at a distance along a pipe.");
         editPart.OnExecute+=EditSelected;
@@ -33,15 +35,17 @@ public sealed partial class Server
     {
         if(reroute!=null) Disconnect(()=>reroute.OnExecute-=RerouteSelected);
         if(continueRoute!=null) Disconnect(()=>continueRoute.OnExecute-=ContinueSelected);
+        if(addOlet!=null) Disconnect(()=>addOlet.OnExecute-=OletSelected);
         if(input!=null) Disconnect(()=>input.OnDoubleClick-=DoubleClick);
         if(editPart!=null) Disconnect(()=>editPart.OnExecute-=EditSelected);
         if(insertInline!=null) Disconnect(()=>insertInline.OnExecute-=InsertSelected);
         input=null!;
-        editPart=insertInline=reroute=continueRoute=null!;
+        editPart=insertInline=reroute=continueRoute=addOlet=null!;
     }
 
     private void RerouteSelected(NameValueMap _) => SelectedPart(Operation.Reroute);
     private void ContinueSelected(NameValueMap _) => SelectedPart(Operation.Continue);
+    private void OletSelected(NameValueMap _) => SelectedPart(Operation.Olet);
     private void EditSelected(NameValueMap _) => SelectedPart(Operation.Edit);
     private void InsertSelected(NameValueMap _) => SelectedPart(Operation.Insert);
 
@@ -60,12 +64,13 @@ public sealed partial class Server
     // The dimensions that Edit Route Part offers, with their names in the part file.
     private static readonly System.Collections.Generic.Dictionary<string,(string Name,string Label)[]> Dimensions=new()
     {
-        ["Straight"]=new[]{("StraightLength","Length (mm)")},
+        ["Straight"]=new[]{("StraightLength","Length (mm)"),("StraightOD","Pipe OD (mm)"),("StraightID","Pipe ID (mm)")},
         ["Elbow"]=new[]{("BendRadius","Centerline radius (mm)"),("BendAngle","Bend angle (°)"),("ElbowStraight","Straight ends (mm)")},
         ["Reducer"]=new[]{("ReducerLength","Axial length (mm)")},
         ["Tee"]=new[]{("TeeLength","Run length (mm)"),("BranchHeight","Branch height (mm)")},
         ["Flange"]=new[]{("FlangeLength","Overall length (mm)"),("FlangeThickness","Flange thickness (mm)")},
-        ["Gasket"]=new[]{("GasketThickness","Thickness (mm)")}
+        ["Gasket"]=new[]{("GasketThickness","Thickness (mm)")},
+        ["Olet"]=new[]{("OletOD","Olet OD (mm)"),("OletID","Olet ID (mm)"),("OletBase","Base OD (mm)"),("OletHeight","Height above the pipe (mm)")}
     };
     private static readonly string[] Known=Dimensions.Keys.Append("Content").Append("Inline").ToArray();
     private static bool Editable(string kind)=>kind=="Content" || Dimensions.ContainsKey(kind);
@@ -130,7 +135,7 @@ public sealed partial class Server
         if(creating || stopping) return;
         try
         {
-            if(panel!=null) throw new InvalidOperationException("Finish the current run before editing it.");
+            if(panel!=null) throw new InvalidOperationException("Finish the current route first. To add an olet to its last Straight, use the Olet button in the Routing window.");
             if(app.ActiveDocument is not AssemblyDocument top || app.ActiveEditDocument!=app.ActiveDocument) return;
             object? selection=top.SelectSet.Count==1 ? top.SelectSet[1] : null;
             var item=selection==null ? null : Routed(selection);
@@ -140,6 +145,7 @@ public sealed partial class Server
                     operation switch
                     {
                         Operation.Insert=>"Pick the routed part where the component goes.",
+                        Operation.Olet=>"Pick the Straight that gets the olet.",
                         Operation.Continue=>"Pick the part at the free end of the route.",
                         _=>"Pick a routed part."
                     });
@@ -165,6 +171,7 @@ public sealed partial class Server
                 throw new InvalidOperationException("Check out the route and make sure it can be edited.");
             if(operation==Operation.Reroute) { Restart(top,route,item); return; }
             if(operation==Operation.Continue) { ContinueRoute(top,route,item); return; }
+            if(operation==Operation.Olet) { AddOlet(top,route,item); return; }
             if(operation==Operation.Insert) { InsertComponent(top,route,item); return; }
             string kind=Kind(item);
             if(kind=="Content") ResizeMember(top,route,item);
@@ -210,26 +217,73 @@ public sealed partial class Server
         var named=def.Parameters.Cast<Parameter>().GroupBy(p=>p.Name).ToDictionary(g=>g.Key,g=>g.First());
         var choices=Dimensions[kind].Where(d=>named.ContainsKey(d.Name)).ToArray();
         double Now(string name)=>named.TryGetValue(name,out var p) ? (double)p.Value : 0;
-        using var dialog=new RouteDialog(top,"Edit "+item.Name,170+52*choices.Length);
+        var seat=SeatOf(item) is FlushConstraint joint ? new Seat(item,joint) : null;
+        var spin=seat==null ? null : item.Constraints.Cast<AssemblyConstraint>().OfType<AngleConstraint>().FirstOrDefault(c=>!c.Suppressed && c.AffectedOccurrenceTwo?.Name==item.Name);
+        using var dialog=new RouteDialog(top,"Edit "+item.Name,170+52*(choices.Length+(seat==null ? 0 : 2)));
         var boxes=choices.Select(d=>dialog.Measure(d.Label,d.Name=="BendAngle" ? Now(d.Name)*180/Math.PI : Now(d.Name)*10)).ToArray();
+        var place=seat==null ? null : dialog.Measure("Distance from the start of the pipe (mm)",seat.Distance*10);
+        var around=spin==null ? null : dialog.Measure("Turn around the pipe by (°)",0);
         if(dialog.ShowDialog(this)!=Forms.DialogResult.OK) return;
         // Inventor stores centimetres and radians.
         var next=choices.Select((d,i)=>(d.Name,Value:d.Name=="BendAngle" ? dialog.Positive(boxes[i],"deg")*Math.PI/180 : dialog.Positive(boxes[i])/10))
             .ToDictionary(v=>v.Name,v=>v.Value);
         double New(string name)=>next.TryGetValue(name,out double v) ? v : Now(name);
+        // The rounding is not a field. It follows the size of the olet.
+        if(kind=="Olet" && named.ContainsKey("OletBlend")) next["OletBlend"]=Math.Max(.011,Segment.Rounding(Now("PipeOD"),New("OletBase"),New("OletHeight")));
         string? wrong=kind switch
         {
             "Elbow" when New("BendAngle")>Math.PI+1e-9 || New("BendRadius")<=Now("ElbowOD")/2 => "Use an angle up to 180° and a radius greater than half the OD.",
             "Tee" when New("TeeLength")<=Now("BranchOD") || New("BranchHeight")<=Now("TeeOD")/2 => "The run must be longer than the branch OD, and the branch higher than half the run OD.",
             "Flange" when New("FlangeThickness")>=New("FlangeLength") => "The flange thickness must be smaller than the length.",
+            "Straight" when named.ContainsKey("StraightOD") && New("StraightOD")-New("StraightID")<=1e-4 => "The pipe ID must be smaller than its OD.",
+            "Olet" when New("OletOD")-New("OletID")<=1e-4 => "The olet ID must be smaller than its OD.",
+            "Olet" when New("OletBase")<New("OletOD")-1e-6 => "The base OD cannot be smaller than the olet OD.",
             _=>null
         };
         if(wrong!=null) throw new ArgumentException(wrong);
+        double distance=place==null ? 0 : dialog.Positive(place)/10,turn=around==null ? 0 : dialog.Angle(around)*Math.PI/180;
+        double pipeOD=Now("PipeOD");
+        if(seat!=null)
+        {
+            var pipe=(PartComponentDefinition)seat.Joint.AffectedOccurrenceOne.Definition;
+            double length=(double)pipe.Parameters["StraightLength"].Value,radius=Reach(New);
+            if(New("OletID")>(double)pipe.Parameters["StraightID"].Value*Segment.LargestOlet) throw new ArgumentException("The olet ID must be smaller than the pipe ID.");
+            if(New("OletBase")>pipeOD*Segment.LargestOlet) throw new ArgumentException("The olet must be smaller than the pipe.");
+            if(distance<radius-1e-6 || distance+radius>length+1e-6)
+                throw new ArgumentException($"The olet must fit on the pipe. Enter a distance from {radius*10:0.###} to {(length-radius)*10:0.###} mm.");
+        }
+        var diameters=kind is "Straight" or "Olet" && next.Any(v=>v.Key.EndsWith("OD",StringComparison.Ordinal) && Math.Abs(Now(v.Key)-v.Value)>1e-5);
         Modify(top,route,"Edit "+kind,()=>{
+            if(kind=="Straight")
+                foreach(ComponentOccurrence copy in route.ComponentDefinition.Occurrences.AllReferencedOccurrences[part])
+                    FitOlets(SeatsOn(route,copy),New("StraightOD"),New("StraightID"),New("StraightLength"));
+            if(seat!=null && Math.Abs(seat.Distance-distance)>1e-9) seat.Move(distance);
+            if(spin!=null && Math.Abs(turn)>1e-9) spin.Angle.Value=(double)spin.Angle.Value+turn;
             foreach(var (name,value) in next) if(Math.Abs(Now(name)-value)>1e-9) named[name].Value=value;
             if(!part.Update2(false) || def.SurfaceBodies.Count!=1 || !def.SurfaceBodies[1].IsSolid)
                 throw new InvalidOperationException("The edited part failed to regenerate.");
-        });
+            if(seat!=null)
+            {
+                if(!route.Update2(false)) throw new InvalidOperationException("The olet could not be moved.");
+                Holes.Sync(app,route,seat.Joint.AffectedOccurrenceOne);
+            }
+        },diameters ? ()=>ConfirmJoints(item) : null);
+    }
+
+    // Asks once when a changed diameter no longer matches a connected part.
+    private bool ConfirmJoints(ComponentOccurrence item)
+    {
+        foreach(var joint in item.Constraints.Cast<AssemblyConstraint>().OfType<InsertConstraint>().Where(j=>!j.Suppressed))
+        {
+            var a=Connection.Read(joint.EntityOne,true);
+            var b=Connection.Read(joint.EntityTwo,true);
+            if(!a.CanCreate || !b.CanCreate) throw new InvalidOperationException("Cannot verify the new mating ends.");
+            if(Connection.MatchingOD(a.OD!.Value,b.OD!.Value)) continue;
+            return Forms.MessageBox.Show(this,$"OD MISMATCH   {a.OD*10:0.###} mm → {b.OD*10:0.###} mm. Keep this size anyway?",
+                "Routing — Check joint",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Warning,
+                Forms.MessageBoxDefaultButton.Button2)==Forms.DialogResult.Yes;
+        }
+        return true;
     }
 
     private void ResizeMember(AssemblyDocument top,AssemblyDocument route,ComponentOccurrence item)
@@ -242,26 +296,12 @@ public sealed partial class Server
         var member=CenterPicker.Retrieve(app,family.Id,row);
         member.VerifyFile();
         if(string.Equals(member.FileName,((PartDocument)item.Definition.Document).FullFileName,StringComparison.OrdinalIgnoreCase)) return;
-        bool ConfirmSize()
-        {
-            foreach(var joint in item.Constraints.Cast<AssemblyConstraint>().OfType<InsertConstraint>().Where(j=>!j.Suppressed))
-            {
-                var a=Connection.Read(joint.EntityOne,true);
-                var b=Connection.Read(joint.EntityTwo,true);
-                if(!a.CanCreate || !b.CanCreate) throw new InvalidOperationException("Cannot verify the new mating ends.");
-                if(Connection.MatchingOD(a.OD!.Value,b.OD!.Value)) continue;
-                return Forms.MessageBox.Show(this,$"OD MISMATCH   {a.OD*10:0.###} mm → {b.OD*10:0.###} mm. Keep this size anyway?",
-                    "Routing — Check joint",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Warning,
-                    Forms.MessageBoxDefaultButton.Button2)==Forms.DialogResult.Yes;
-            }
-            return true;
-        }
         if(!Modify(top,route,"Change Size",()=>{
             item.Replace2(member.FileName,false,false,false);
             if(!string.Equals(((PartDocument)item.Definition.Document).FullFileName,member.FileName,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Inventor could not replace the selected member.");
             RouteInfo.Mark(item,"Content",member);
-        },ConfirmSize)) return;
+        },()=>ConfirmJoints(item))) return;
         app.StatusBarText="Size changed. Verify mating diameters, specifications and clearances before saving.";
     }
 }

@@ -22,6 +22,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private RoutePanel? panel;
     private Connection? port;
     private RouteRun? run;
+    // The assembly that this route belongs to. The user can look at other documents in between.
+    private AssemblyDocument? home;
     private bool stopping;
     private bool creating;
     IntPtr Forms.IWin32Window.Handle => new(app.MainFrameHWND);
@@ -100,6 +102,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         ribbonEvents.OnResetRibbonInterface += ResetRibbon;
         documentEvents = app.ApplicationEvents;
         documentEvents.OnDeactivateDocument += OnDeactivate;
+        documentEvents.OnCloseDocument += OnClose;
         BuildRibbon(null);
     }
 
@@ -116,7 +119,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         foreach (RibbonPanel item in tab.RibbonPanels)
             if (item.InternalName == PanelName) { group = item; break; }
         group ??= tab.RibbonPanels.Add("Routing",PanelName,Client);
-        foreach(var button in new[]{command,continueRoute,editPart,insertInline,reroute,updateCenter,showLibrary})
+        foreach(var button in new[]{command,continueRoute,addOlet,editPart,insertInline,reroute,updateCenter,showLibrary})
         {
             bool present=false;
             foreach(CommandControl item in group.CommandControls)
@@ -127,8 +130,10 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private void Start(NameValueMap context) => StartRun(null,null);
 
-    private void StartRun(RouteRun? existing,Connection? start)
+    private void StartRun(RouteRun? existing,Connection? start,HostPipe? olet=null)
     {
+        // Route Start also brings back a window that waits behind Inventor.
+        if(panel!=null && existing==null) { panel.Activate(); return; }
         if (interaction != null || stopping || (creating && existing==null)) return;
         try
         {
@@ -138,6 +143,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             object? previous = set.Count==1 ? set[1] : null;
             run=existing;
             port=start;
+            home=doc;
             BeginInteraction(existing!=null);
             if (interaction==null) return;
             panel = new RoutePanel(new Expressions(doc));
@@ -149,11 +155,13 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             panel.UndoRequested += Undo;
             panel.PlaceRequested += Place;
             panel.FormClosed += Closed;
+            panel.OletRequested += PlaceOlet;
+            panel.Activated += Returned;
             var area = Forms.Screen.FromHandle(new IntPtr(app.MainFrameHWND)).WorkingArea;
             panel.Left = Math.Max(area.Left,Math.Min(area.Right,app.Left+app.Width)-panel.Width-36);
             panel.Top = Math.Max(area.Top,Math.Min(area.Bottom-panel.Height,app.Top+190));
             panel.Show(this);
-            if(start!=null) { panel.Display(start,true); Resume(); }
+            if(start!=null) { panel.Host=olet ?? HostAt(start); panel.OnlyOlet=olet?.Start; panel.Display(start,true); Resume(); }
             else if (previous != null) Inspect(previous,app.ActiveView);
         }
         catch (Exception ex)
@@ -178,9 +186,10 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             selection.OnSelect += Selected;
         }
         interaction.StatusBarText = continuing ?
-            "Choose a Straight or fitting. Finish or Esc keeps placed parts." :
-            "Select a circular edge and confirm the arrow. Esc to close.";
+            "Choose a Straight or fitting. You can measure or use other commands at any time." :
+            "Select a circular edge and confirm the arrow. You can measure or use other commands at any time.";
         interaction.Start();
+        panel?.Pause(false);
     }
 
     private void Selected(ObjectsEnumerator entities,SelectionDeviceEnum device,Point point,Point2d screen,View view)
@@ -227,7 +236,9 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private bool drawing;
     private void Resume()
     {
-        if(drawing || stopping || interaction==null || panel==null || port==null)return;
+        if(drawing || stopping || panel==null) return;
+        if(interaction==null) { Continue(); return; }
+        if(port==null) return;
         drawing=true;
         try
         {
@@ -252,13 +263,55 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         Resume();
     }
 
+    // Inventor ends our command when the user starts another one, such as Measure, or presses Esc in the model.
+    // The route and its window stay. Only the preview goes until the user comes back.
+    private void Pause(bool stopCommand)
+    {
+        try { EndInteraction(stopCommand); }
+        catch(Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+        panel?.Pause(true);
+    }
+
+    private bool AtHome()=>home!=null && app.ActiveDocument==(_Document)home && app.ActiveEditDocument==app.ActiveDocument;
+
+    private void Returned(object? sender,EventArgs args)
+    {
+        // Let the click that activated the window finish before Inventor starts a command.
+        if(panel is { Paused: true } window) window.BeginInvoke(new Action(()=>{ if(panel==window) Continue(); }));
+    }
+
+    // Shows the preview again, unless the user is still busy with another command. A value can be typed meanwhile.
+    private void Continue()
+    {
+        if(panel is not { Paused: true } || interaction!=null || creating || stopping) return;
+        try
+        {
+            if(!AtHome() || !string.IsNullOrEmpty(app.CommandManager.ActiveCommand)) return;
+            BeginInteraction(panel.Continuing);
+            Resume();
+        }
+        catch(COMException ex) { System.Diagnostics.Trace.WriteLine(ex.Message); Pause(true); }
+    }
+
+    // Creating parts while another command runs is not safe, so that command ends first.
+    private void StopOther()
+    {
+        if(interaction==null && !string.IsNullOrEmpty(app.CommandManager.ActiveCommand)) app.CommandManager.StopActiveCommand();
+    }
+
     private void CompleteRoute()
     {
         if(stopping || creating || panel==null || run==null)return;
+        if(!AtHome())
+        {
+            Forms.MessageBox.Show(this,"Return to the assembly of this route, then click Finish again.","Routing",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Information);
+            return;
+        }
         creating=true;
         string problem="";
         try
         {
+            StopOther();
             EndInteraction(true);
             run.Update(true);
         }
@@ -357,17 +410,23 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         creating=true;
         try
         {
-            if(app.ActiveDocument is not AssemblyDocument doc || app.ActiveEditDocument!=app.ActiveDocument)
-                throw new InvalidOperationException("Return to the top-level assembly and select the connection again.");
+            if(!AtHome() || home is not AssemblyDocument doc)
+                throw new InvalidOperationException("Return to the assembly of this route and try again.");
+            StopOther();
             EndInteraction(true);
             panel.Note="";
             try
             {
-                expected.CheckedEdge();
+                try { expected.CheckedEdge(); }
+                catch(COMException ex)
+                {
+                    throw new InvalidOperationException("The free end of the route was changed or deleted in Inventor. Click Finish, then use Continue Route.",ex);
+                }
                 var outlet=action(doc,expected,panel);
                 if(panel==null || outlet==null) return;
                 port=outlet;
                 panel.CanUndo=run?.CanUndo==true;
+                panel.Host=HostAt(outlet);
                 panel.Display(outlet,run!=null);
                 try { run?.Update(); }
                 catch { Finish(false); throw; }
@@ -391,7 +450,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                     BeginInteraction(panel.Continuing);
                     Resume();
                 }
-                else Finish(false);
+                else Pause(false);
             }
         }
         catch(Exception ex)
@@ -404,11 +463,17 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private void OnDeactivate(_Document document,EventTimingEnum timing,NameValueMap context,out HandlingCodeEnum handling)
     {
         handling = HandlingCodeEnum.kEventNotHandled;
-        if (interaction != null && timing == EventTimingEnum.kBefore) Finish(true);
+        if (interaction != null && timing == EventTimingEnum.kBefore) Pause(true);
+    }
+
+    private void OnClose(_Document document,string name,EventTimingEnum timing,NameValueMap context,out HandlingCodeEnum handling)
+    {
+        handling = HandlingCodeEnum.kEventNotHandled;
+        if (panel != null && timing == EventTimingEnum.kBefore && home != null && document == (_Document)home) Finish(true);
     }
 
     private void Closed(object? sender, Forms.FormClosedEventArgs args) => Finish(true);
-    private void Terminated() => Finish(false);
+    private void Terminated() => Pause(false);
 
     private void EndInteraction(bool stopCommand)
     {
@@ -438,6 +503,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                     panel.FormClosed -= Closed;
                 panel.FlipRequested -= Flip;
                 panel.PreviewChanged -= Resume;
+                panel.OletRequested -= PlaceOlet;
+                panel.Activated -= Returned;
                 panel.CreateRequested -= Create;
                 panel.CenterRequested -= Browse;
                 panel.UndoRequested -= Undo;
@@ -451,6 +518,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             if(unsaved) Disconnect(()=>app.StatusBarText="The route had unsaved changes before you continued it. Save the assembly to keep them.");
             run=null;
             port = null;
+            home = null;
             selection = null;
             arrow = null;
             interaction = null;
@@ -467,7 +535,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     public void Deactivate()
     {
         Disconnect(()=>Finish(true));
-        if(documentEvents!=null) Disconnect(()=>documentEvents.OnDeactivateDocument -= OnDeactivate);
+        if(documentEvents!=null) Disconnect(()=>{ documentEvents.OnDeactivateDocument -= OnDeactivate; documentEvents.OnCloseDocument -= OnClose; });
         if(ribbonEvents!=null) Disconnect(()=>ribbonEvents.OnResetRibbonInterface -= ResetRibbon);
         if(showLibrary!=null) Disconnect(()=>showLibrary.OnExecute-=ShowLibrary);
         if(updateCenter!=null) Disconnect(()=>updateCenter.OnExecute-=UpdateCenter);

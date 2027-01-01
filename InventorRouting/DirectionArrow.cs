@@ -101,6 +101,17 @@ internal sealed class DirectionArrow
                 Rim(part.World(back),part.Inlet.Direction,Math.Max(part.InletOD,part.OutletOD));
                 break;
             case Kind.Gasket: Ends(0); break;
+            case Kind.Olet:
+                // The line runs along the pipe from the end where the distance starts.
+                Rim(part.Inlet.Center,part.Axis,part.PipeOD);
+                Line(part.Inlet.Center,part.Origin);
+                Line(part.Origin,part.End);
+                XYZ Level(double share) => part.World(new XYZ(part.PipeOD/2+part.Size*share,0,0));
+                Rim(Level(0),part.OutletDirection,part.BaseOD);
+                Rim(Level(Segment.Shoulder),part.OutletDirection,part.BaseOD);
+                Rim(Level(Segment.Neck),part.OutletDirection,part.OutletOD);
+                Ends(0);
+                break;
         }
     }
 

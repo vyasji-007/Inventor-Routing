@@ -27,6 +27,8 @@ internal sealed record Option(Fitting Row, double OD, double OD2, bool Turned = 
             "Reducer" => $"{dn.Replace("  ·  ", "")} → {Second}  ·  OD {N(OD2)}  ·  L {N(Row.Length)}  ·  {Row.Standard}{Series}",
             "Tee" => $"DN {Row.DN} × {Row.DN2}  ·  {Row.Variant.Replace(" / ", " ")}  ·  F {N(Row.Height)}  ·  {Row.Standard}",
             "Flange" => $"{dn}{Row.Variant.Replace(" / ", " ")}  ·  D {N(Row.Outer)}  ·  L {N(Row.Length)}  ·  {Row.Standard}",
+            "Pipe" when Row.Variant.Length > 0 => Row.Variant,
+            "Pipe" => $"{dn}OD {N(Row.OD)}{(Row.Wall != null ? " × " + N(Row.Wall) : "  ·  wall of the connected pipe")}  ·  {Row.Standard}",
             _ => $"{dn}{Row.Variant.Replace("Clamp / ", "")}  ·  {N(Row.Inner)} / {N(Row.Outer)}{(Row.Thickness != null ? " × " + N(Row.Thickness) : "")}  ·  {Row.Standard}"
         };
     }
@@ -79,6 +81,24 @@ internal static class Table
         .OrderBy(o => o.Turned).ThenBy(o => o.Turned ? o.OD2 : -o.OD2).ToArray();
     internal static Option[] Tees(double od) => Fits("Tee", od).OrderBy(o => o.Turned).ThenBy(o => o.Row.DN != o.Row.DN2).ThenBy(o => -o.OD2).ToArray();
     private static IEnumerable<Option> Fits(string type, double od) => All.Where(r => r.Type == type).Select(r => Fit(r, od)).OfType<Option>();
+
+    // The pipe sizes behind the elbows of the sheet, smallest first.
+    private static readonly Fitting[] pipes = All.Where(r => r.Type == "Elbow" && r.OD != null).GroupBy(r => (r.DN, r.OD, r.Wall))
+        .OrderBy(g => g.Key.OD).ThenBy(g => g.Key.Wall ?? double.MaxValue)
+        .Select(g => Size(g.Key.DN, g.Key.OD!.Value, g.Key.Wall, string.Join(" / ", g.Select(r => r.Standard).Distinct()), "")).ToArray();
+    private static Fitting Size(int? dn, double od, double? wall, string standard, string variant) =>
+        new("Pipe", standard, variant, dn, null, od, null, null, null, wall, null, null, null, 0, null, null, false, null, null, null, 0);
+    // The size of the connected end comes first, so that a pipe keeps its diameter unless another one is chosen.
+    internal static Option[] Pipes(double od, double id) => pipes.Prepend(Size(null, od, (od - id) / 2, "", "Same as the connected end"))
+        .Select(r => new Option(r, r.OD!.Value, r.OD.Value)).ToArray();
+    // Sizes from the standard of the pipe come first, starting at DN 15 when the pipe is large enough for it.
+    internal static Option[] Olets(double pipe, double inside)
+    {
+        var standards = pipes.Where(r => Near(r.OD, pipe)).SelectMany(r => r.Standard.Split(" / ")).ToHashSet();
+        double wall = (pipe - inside) / 2;
+        return pipes.Where(r => r.OD <= pipe * Segment.LargestOlet && r.OD - 2 * (r.Wall ?? wall) <= inside * Segment.LargestOlet).OrderBy(r => !r.Standard.Split(" / ").Any(standards.Contains)).ThenBy(r => r.DN < 15)
+            .Select(r => new Option(r, r.OD!.Value, r.OD.Value)).ToArray();
+    }
 
     // Without a joint the flange welds to the pipe. With one it closes the joint face to face.
     internal static Option[] Flanges(double od, Joint? joint)

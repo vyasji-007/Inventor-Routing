@@ -30,7 +30,7 @@ internal sealed class Connection
     private const double Alignment = 0.999999;
     internal readonly XYZ Center;
     internal readonly double SelectedDiameter;
-    private readonly EdgeProxy edge;
+    private EdgeProxy edge;
     private bool allowBoltHoles;
     internal XYZ Direction { get; private set; }
     internal bool OutwardKnown { get; private set; }
@@ -48,6 +48,10 @@ internal sealed class Connection
         SelectedDiameter = 2*circle.Radius;
         this.edge = edge;
     }
+
+    // A changed part has new edge objects. This end is still the same one, so it only takes over the new edge.
+    internal void Rebind(ComponentOccurrence part) =>
+        edge = (EdgeProxy)RouteBuilder.RimAt(part,Center,OD!.Value,Flipped ? Direction*(-1) : Direction);
 
     internal void Flip()
     {

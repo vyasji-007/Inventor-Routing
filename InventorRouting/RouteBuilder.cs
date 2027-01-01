@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.IO;
 using Inventor;
+using Cylinder = Inventor.Cylinder;
 using File = System.IO.File;
 using Path = System.IO.Path;
 
@@ -59,6 +60,19 @@ internal sealed class RouteBuilder
 
     internal PartDocument MakeFile(Segment segment,string path)
     {
+        if (segment.Kind!=Kind.Olet || !(segment.Blend>0)) return Make(segment,path);
+        try { return Make(segment,path); }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Trace.WriteLine(ex.Message);
+            var part = Make(segment.Plain(),path);
+            app.StatusBarText = "Inventor could not round the base of this olet, so it meets the pipe with a sharp edge.";
+            return part;
+        }
+    }
+
+    private PartDocument Make(Segment segment,string path)
+    {
         CadPath.NewFile(path,".ipt");
         var template = app.FileManager.GetTemplateFile(DocumentTypeEnum.kPartDocumentObject,
             SystemOfMeasureEnum.kMetricSystemOfMeasure);
@@ -85,6 +99,7 @@ internal sealed class RouteBuilder
             Kind.Reducer => BuildReducer(def,segment),
             Kind.Elbow => BuildElbow(def,segment),
             Kind.Flange => BuildFlange(def,segment),
+            Kind.Olet => BuildOlet(def,segment),
             _ => BuildRing(def,segment)
         };
         if (!part.Update2(false) || feature.HealthStatus != HealthStatusEnum.kUpToDateHealth ||
@@ -270,6 +285,104 @@ internal sealed class RouteBuilder
         return (PartFeature)plate;
     }
 
+    // A wide base, a cone and a neck across the pipe axis. The pipe is drawn first, so that the base can be rounded into
+    // its surface, and is then taken away again. What remains closes the hole that CutHoles makes in the pipe.
+    private PartFeature BuildOlet(PartComponentDefinition def,Segment segment)
+    {
+        const string crown = "PipeOD / 2 + OletHeight", shoulder = "PipeOD / 2 + OletHeight * 7 / 20", neck = "PipeOD / 2 + OletHeight * 7 / 10";
+        var user = def.Parameters.UserParameters;
+        void Size(string name,double value) => user.AddByValue(name,value,UnitsTypeEnum.kMillimeterLengthUnits);
+        Size("PipeOD",segment.PipeOD);
+        Size("OletBase",segment.BaseOD);
+        Size("OletOD",segment.OutletOD);
+        Size("OletID",segment.OutletID);
+        Size("OletHeight",segment.Size);
+        var extrusions = def.Features.ExtrudeFeatures;
+        Profile Disc(object plane,string expression,double diameter,out bool forward)
+        {
+            var sketch = def.Sketches.Add(plane,false);
+            var center = (SketchPoint)sketch.AddByProjectingEntity(def.WorkPoints[1]);
+            var circle = sketch.SketchCircles.AddByCenterRadius(center,diameter/2);
+            sketch.DimensionConstraints.AddDiameter((SketchEntity)circle,
+                tg.CreatePoint2d(diameter*0.65,diameter*0.35)).Parameter.Expression = expression;
+            forward = sketch.PlanarEntityGeometry.Normal.X>0;
+            return sketch.Profiles.AddForSolid(true);
+        }
+        ExtrudeFeature Cylinder(string name,bool pipe,string expression,double diameter,string distance,PartFeatureOperationEnum operation)
+        {
+            var definition = extrusions.CreateExtrudeDefinition(Disc(def.WorkPlanes[pipe ? 3 : 1],expression,diameter,out bool forward),operation);
+            definition.SetDistanceExtent(distance,pipe ? PartFeatureExtentDirectionEnum.kSymmetricExtentDirection :
+                forward ? PartFeatureExtentDirectionEnum.kPositiveExtentDirection : PartFeatureExtentDirectionEnum.kNegativeExtentDirection);
+            var feature = extrusions.Add(definition);
+            feature.Name = name;
+            return feature;
+        }
+        const PartFeatureOperationEnum join = PartFeatureOperationEnum.kJoinOperation, cut = PartFeatureOperationEnum.kCutOperation;
+        bool round = segment.Blend>0.01;
+        if (round) Cylinder("Pipe form",true,"PipeOD",segment.PipeOD,"OletBase * 3",join);
+        Cylinder("Base",false,"OletBase",segment.BaseOD,shoulder,join);
+        if (round)
+        {
+            var edges = app.TransientObjects.CreateEdgeCollection();
+            foreach (Edge edge in def.SurfaceBodies[1].Edges)
+            {
+                var radii = edge.Faces.Cast<Face>().Where(f => f.Geometry is Cylinder).Select(f => ((Cylinder)f.Geometry).Radius).ToArray();
+                if (radii.Length==2 && radii.Any(r => Math.Abs(r-segment.PipeOD/2)<Tolerance) && radii.Any(r => Math.Abs(r-segment.BaseOD/2)<Tolerance)) edges.Add(edge);
+            }
+            if (edges.Count==0) throw new InvalidOperationException("The base of the olet could not be rounded.");
+            Size("OletBlend",segment.Blend);
+            def.Features.FilletFeatures.AddSimple(edges,"OletBlend").Name = "Blend";
+        }
+        WorkPlane Level(double share,string expression)
+        {
+            var plane = def.WorkPlanes.AddByPlaneAndOffset(def.WorkPlanes[1],segment.PipeOD/2+segment.Size*share);
+            plane.Visible = false;
+            ((PlaneAndOffsetWorkPlaneDef)plane.Definition).Offset.Expression = expression;
+            return plane;
+        }
+        var sections = app.TransientObjects.CreateObjectCollection();
+        sections.Add(Disc(Level(Segment.Shoulder,shoulder),"OletBase",segment.BaseOD,out _));
+        sections.Add(Disc(Level(Segment.Neck,neck),"OletOD",segment.OutletOD,out _));
+        var lofts = def.Features.LoftFeatures;
+        lofts.Add(lofts.CreateLoftDefinition(sections,join)).Name = "Cone";
+        Cylinder("Neck",false,"OletOD",segment.OutletOD,crown,join);
+        Cylinder("Saddle",true,"PipeOD",segment.PipeOD,"OletBase * 4",cut);
+        return (PartFeature)Cylinder("Olet bore",false,"OletID",segment.OutletID,crown,cut);
+    }
+
+    private const string Hole = "Olet hole ";
+
+    // Makes the holes of a pipe match its olets. Each hole has the bore of its olet and goes through one wall only.
+    // Positions are in part coordinates: the distance from the start, and the direction out of the pipe.
+    internal void CutHoles(PartDocument pipe,(double Distance,XYZ Outward,double Diameter)[] holes)
+    {
+        var def = pipe.ComponentDefinition;
+        var extrusions = def.Features.ExtrudeFeatures;
+        var old = extrusions.Cast<ExtrudeFeature>().Where(f => f.Name.StartsWith(Hole,StringComparison.Ordinal)).ToArray();
+        if (old.Length+holes.Length==0) return;
+        foreach (var feature in old) feature.Delete(false,false,false);
+        var along = new XYZ(0,0,1);
+        UnitVector Unit(XYZ v) => tg.CreateUnitVector(v.X,v.Y,v.Z);
+        for (int i=0;i<holes.Length;i++)
+        {
+            var (distance,outward,diameter) = holes[i];
+            // The plane contains the pipe axis and faces the olet. Inventor removes it together with the hole.
+            var center = tg.CreatePoint(0,0,distance);
+            var plane = def.WorkPlanes.AddFixed(center,Unit(along),Unit(outward.Cross(along)),true);
+            var sketch = def.Sketches.Add(plane,false);
+            var circle = sketch.SketchCircles.AddByCenterRadius(sketch.ModelToSketchSpace(center),diameter/2);
+            sketch.GeometricConstraints.AddGround((SketchEntity)circle.CenterSketchPoint);
+            bool forward = new XYZ(sketch.PlanarEntityGeometry.Normal).Dot(outward)>0;
+            var definition = extrusions.CreateExtrudeDefinition(sketch.Profiles.AddForSolid(true),PartFeatureOperationEnum.kCutOperation);
+            definition.SetDistanceExtent("StraightOD",forward ? PartFeatureExtentDirectionEnum.kPositiveExtentDirection : PartFeatureExtentDirectionEnum.kNegativeExtentDirection);
+            var feature = extrusions.Add(definition);
+            feature.Name = Hole+(i+1).ToString(CultureInfo.InvariantCulture);
+        }
+        if (!pipe.Update2(false) || def.SurfaceBodies.Count!=1 || !def.SurfaceBodies[1].IsSolid ||
+            extrusions.Cast<ExtrudeFeature>().Any(f => f.Name.StartsWith(Hole,StringComparison.Ordinal) && f.HealthStatus!=HealthStatusEnum.kUpToDateHealth))
+            throw new InvalidOperationException("The hole for the olet could not be cut in the pipe.");
+    }
+
     private PartFeature BuildElbow(PartComponentDefinition def,Segment segment)
     {
         double od = segment.InletOD, id = segment.InletID, radius = segment.Size, straight = segment.StraightEnd;
@@ -319,8 +432,8 @@ internal sealed class RouteBuilder
     private Matrix Placement(Segment segment)
     {
         var port = segment.Inlet;
-        var origin = port.Center;
-        var z = port.Direction;
+        var origin = segment.Origin;
+        var z = segment.Axis;
         var x = segment.LocalX;
         var y = z.Cross(x);
         Vector Axis(XYZ a) => tg.CreateVector(a.X,a.Y,a.Z);
@@ -338,17 +451,19 @@ internal sealed class RouteBuilder
         try
         {
             var part = def.Occurrences.Add(path,Placement(segment));
-            var start = RimAt(part,port.Center,segment.InletOD);
+            bool olet = segment.Kind==Kind.Olet;
+            var start = olet ? null : RimAt(part,port.Center,segment.InletOD);
             if(RouteInfo.Marked(assembly.AttributeSets)) RouteInfo.Mark(part,segment.Prefix,null,segment.Standard);
             part.Grounded=first;
-            var insert = first ? null : def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
+            if(olet) Attach(assembly,source.ContainingOccurrence,part,segment.Distance);
+            var insert = first || olet ? null : def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
             var turn = !first && segment.RequiresRoll ? OrientFitting(def,source.ContainingOccurrence,part,3) : null;
             if (!assembly.Update2(false) || (insert!=null && insert.HealthStatus != HealthStatusEnum.kUpToDateHealth) ||
                 (turn != null && turn.HealthStatus != HealthStatusEnum.kUpToDateHealth))
                 throw new InvalidOperationException("Inventor could not solve the connection.");
             port.CheckedEdge();
-            if(start.Geometry is not Circle solved || (new XYZ(solved.Center)-port.Center).Length>Tolerance ||
-                !Connection.MatchingOD(2*solved.Radius,segment.InletOD))
+            if(start!=null && (start.Geometry is not Circle solved || (new XYZ(solved.Center)-port.Center).Length>Tolerance ||
+                !Connection.MatchingOD(2*solved.Radius,segment.InletOD)))
                 throw new InvalidOperationException("The inlet moved during placement.");
             var outlet = Connection.Read(RimAt(part,segment.End,segment.OutletOD));
             if (!outlet.CanCreate || Math.Abs(outlet.OD!.Value-segment.OutletOD)>Tolerance ||
@@ -364,6 +479,48 @@ internal sealed class RouteBuilder
             tx.Abort();
             throw;
         }
+    }
+
+    internal static XYZ Column(ComponentOccurrence part,int i)
+    {
+        var pose=part.Transformation;
+        return new XYZ(pose.Cell[1,i],pose.Cell[2,i],pose.Cell[3,i]);
+    }
+
+    // Holds an olet on a pipe at a distance (cm) from its start, at the angle where it is now.
+    // Mate, flush and angle constraints name the pipe first. The rest of Routing reads the joint from that order.
+    internal static void Attach(AssemblyDocument assembly,ComponentOccurrence pipe,ComponentOccurrence olet,double distance)
+    {
+        var def=assembly.ComponentDefinition;
+        object Axis(ComponentOccurrence part)
+        {
+            part.CreateGeometryProxy(((PartComponentDefinition)part.Definition).WorkAxes[3],out object proxy);
+            return proxy;
+        }
+        object Plane(ComponentOccurrence part)
+        {
+            part.CreateGeometryProxy(((PartComponentDefinition)part.Definition).WorkPlanes[3],out object proxy);
+            return proxy;
+        }
+        XYZ outward=Column(olet,1);
+        var mate=def.Constraints.AddMateConstraint(Axis(pipe),Axis(olet),0.0);
+        var flush=def.Constraints.AddFlushConstraint(Plane(pipe),Plane(olet),distance);
+        var turn=OrientFitting(def,pipe,olet,3);
+        bool Seated()
+        {
+            if(!assembly.Update2(false)) return false;
+            return (Column(olet,4)-Column(pipe,4)-Column(pipe,3)*distance).Length<Tolerance;
+        }
+        // The side that a positive offset points to is Inventor's choice.
+        if(!Seated())
+        {
+            flush.Offset.Value=-distance;
+            if(!Seated()) throw new InvalidOperationException("Inventor could not place the olet on the pipe.");
+        }
+        if(mate.HealthStatus!=HealthStatusEnum.kUpToDateHealth || flush.HealthStatus!=HealthStatusEnum.kUpToDateHealth ||
+            turn.HealthStatus!=HealthStatusEnum.kUpToDateHealth || (Column(olet,1)-outward).Length>Tolerance ||
+            (Column(olet,3)-Column(pipe,3)).Length>Tolerance)
+            throw new InvalidOperationException("The olet turned while it was placed on the pipe.");
     }
 
     internal Connection PlaceCatalog(AssemblyDocument assembly,CatalogPlacement plan,bool first=false,_Document? scope=null)

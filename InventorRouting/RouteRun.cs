@@ -113,13 +113,15 @@ internal sealed class RouteRun : IDisposable
         return Path.Combine(folder,name+".iam");
     }
 
-    private sealed record Placement(Connection Source,Connection Outlet,int Count,int Constraints);
+    // Next is where the route continues. An olet on the last pipe leaves the free end of the route as it was.
+    private sealed record Placement(Connection Source,Connection Outlet,Connection Next,int Count,int Constraints);
     private readonly Stack<Placement> history=new();
-    private void Remember(Connection source,Connection outlet)
+    private void Remember(Connection source,Connection outlet,Connection? next=null)
     {
         var def=route!.ComponentDefinition;
-        history.Push(new Placement(source,outlet,def.Occurrences.Count,def.Constraints.Count));
+        history.Push(new Placement(source,outlet,next ?? outlet,def.Occurrences.Count,def.Constraints.Count));
     }
+    private readonly HashSet<PartDocument> pierced=new();
     internal bool CanUndo=>history.Count>0;
     internal AssemblyDocument? Document=>route;
     // Reroute From without a new part must leave the route untouched.
@@ -134,12 +136,14 @@ internal sealed class RouteRun : IDisposable
         CheckFrame();
         var last=history.Peek();
         var def=route.ComponentDefinition;
-        if(current!=last.Outlet || def.Occurrences.Count!=last.Count || def.Constraints.Count!=last.Constraints ||
+        if(current!=last.Next || def.Occurrences.Count!=last.Count || def.Constraints.Count!=last.Constraints ||
             route.ReferencingDocuments.Count!=references ||
             (instance!=null && (parent.ComponentDefinition.Occurrences.AllReferencedOccurrences[route].Count!=1 ||
                 instance.Constraints.Count!=attachments)) || def.Joints.Count!=0 || !route.IsModifiable || !parent.IsModifiable)
             throw new InvalidOperationException("Route changed or shared. Undo stopped.");
-        var placed=current.CheckedEdge().ContainingOccurrence;
+        var placed=last.Outlet.CheckedEdge().ContainingOccurrence;
+        // An olet leaves a hole in its pipe, which has to be closed again.
+        var pipe=RouteInfo.Read(placed,"Kind")=="Olet" ? last.Source.CheckedEdge().ContainingOccurrence : null;
         last.Source.CheckedEdge();
         bool first=last.Count==1 && !reopened;
         var tx=app.TransactionManager.StartTransaction(first?(_Document)parent:(_Document)route,"Undo routing placement");
@@ -149,6 +153,11 @@ internal sealed class RouteRun : IDisposable
             else
             {
                 placed.Delete2(true);
+                if(pipe!=null)
+                {
+                    Holes.Sync(app,route,pipe);
+                    last.Source.Rebind(pipe);
+                }
                 if(!route.Update2(false) || def.Occurrences.Count!=last.Count-1 ||
                     def.Constraints.Cast<AssemblyConstraint>().Any(c=>!c.Suppressed && c.HealthStatus!=HealthStatusEnum.kUpToDateHealth))
                     throw new InvalidOperationException("Could not restore the previous route end.");
@@ -178,13 +187,35 @@ internal sealed class RouteRun : IDisposable
         return outlet;
     }
 
+    // The olet branches off a pipe of this route. With stay, the route continues from the end where it was.
+    internal Connection AddOlet(Segment segment,Connection end,bool stay)
+    {
+        if(route==null || trim!=null) throw new InvalidOperationException("Place a part of the route first.");
+        CheckParent();
+        CheckFrame();
+        string path=RouteBuilder.NextPath(Path.GetDirectoryName(file)!,segment.Prefix);
+        var pipe=end.CheckedEdge().ContainingOccurrence;
+        var part=Holes.Check(route,pipe);
+        var outlet=new RouteBuilder(app,()=>Holes.Sync(app,route,pipe)).Create(route,segment,path);
+        pierced.Add(part);
+        end.Rebind(pipe);
+        Remember(end,outlet,stay ? end : outlet);
+        changed=true;
+        return stay ? end : outlet;
+    }
+
+    private void CheckParent()
+    {
+        if(!parent.IsModifiable || (parent.RequiresUpdate && !parent.Update2(false)))
+            throw new InvalidOperationException("Update the parent assembly and check edit access.");
+    }
+
     internal Connection Add(CatalogPlacement plan) =>
         Append(plan.Source,plan.Inlet.OD,(doc,first)=>new RouteBuilder(app,trim).PlaceCatalog(doc,plan,first));
 
     private Connection Append(Connection source,double inletOD,Func<AssemblyDocument,bool,Connection> place)
     {
-        if(!parent.IsModifiable || (parent.RequiresUpdate && !parent.Update2(false)))
-            throw new InvalidOperationException("Update the parent assembly and check edit access.");
+        CheckParent();
         if(route!=null)
         {
             CheckFrame();
@@ -254,7 +285,12 @@ internal sealed class RouteRun : IDisposable
         if((route.RequiresUpdate && !route.Update2(false)) || (parent.RequiresUpdate && !parent.Update2(false)))
             throw new InvalidOperationException("Check the route constraints before continuing.");
         CheckFrame();
-        if(save && route.Dirty && (!reopened || (changed && !unsaved))) route.Save2(false);
+        if(save && (!reopened || (changed && !unsaved)))
+        {
+            if(route.Dirty) route.Save2(false);
+            // Saving the route does not save the pipes that were cut for an olet.
+            foreach(var pipe in pierced) if(pipe.Dirty) pipe.Save2(false);
+        }
         updateFailed=false;
     }
 

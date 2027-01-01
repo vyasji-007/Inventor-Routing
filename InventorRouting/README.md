@@ -1,6 +1,6 @@
-# Routing 2.3
+# Routing 2.5
 
-**Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange and Gasket. Content Center is not needed.
+**Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is not needed.
 
 ## Sizes
 
@@ -10,7 +10,32 @@
 - The rows are in `Dimensions.csv`, in millimetres. `Row` is the row number in the sheet. Rebuild after a change.
 - Without a wall in the table, a part keeps the wall of the connected pipe.
 
+## Pipe diameter
+
+The Straight page has a **Size** list, **Pipe OD** and **Pipe ID** next to the length. It starts with the size of the connected end. Another OD is allowed, with a warning, because the two pipes then meet without a transition. Place a Reducer first for a proper joint. **Edit Route Part** changes the length and both diameters of a placed Straight.
+
+## Olets
+
+An olet is a short branch on a Straight, always square to the pipe surface, for an instrument or another fitting. It has a wide base that is rounded into the pipe, a cone and a neck. The pipe gets a hole with the ID of the olet, and the base closes it all around.
+
+- **While routing:** click **Olet** when the free end belongs to a Straight. The route then continues from its own end, so you can add several olets.
+- **Later:** click **Add Olet** and select a routed Straight. The route then continues from the olet.
+- Enter the distance along the pipe, the angle around it, the size, the base OD and the height above the pipe. With a base OD equal to the olet OD it is a plain stub. The preview shows the result.
+- **Continue Route** or **Insert Inline** on an olet adds parts or a component file, such as an instrument.
+- **Edit Route Part** moves, turns or resizes a placed olet. The hole follows. When the pipe OD changes, its olets follow.
+- To remove an olet, use **Undo** while routing. If you delete it in Inventor, also delete its "Olet hole" in the pipe.
+- The pipe needs its own file, because the hole is part of the pipe.
+- When Insert Inline cuts a pipe, the olets keep their place. Reroute From removes the olets of the pipes it removes.
+
+## Working in Inventor while routing
+
+Start Measure or any other Inventor command at any time. The Routing window stays open and shows **(paused)**, and the preview is hidden. End the command and click the Routing window to continue. Esc in the model also only pauses. Esc or Cancel in the Routing window closes it and keeps the placed parts. You can switch to another document and come back. Closing the main assembly ends the route.
+
+If you delete or move the last routed part meanwhile, Routing cannot continue from it. Click Finish and use Continue Route.
+
 ## Simplified on purpose
+
+- The weld seam of an olet is not drawn. The sheet has no olet dimensions, so check the size, base and height.
 
 - Flanges have no bolt holes or seal grooves. The sheet lists no flange thickness, so check the starting value.
 - Gaskets are flat rings that add their thickness to the route. An O-ring really sits in its groove, so leave it out when the length matters.
@@ -54,7 +79,7 @@ Continue Route and Insert Inline need a route that is placed once, directly in t
 
 ## What was checked
 
-Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket and the Content Center option still need a check in Inventor.
+Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket, the Content Center option, olets, pipe diameters and pausing for other commands still need a check in Inventor.
 
 ## Build and install
 

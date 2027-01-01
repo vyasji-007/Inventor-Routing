@@ -75,6 +75,12 @@ internal sealed class RouteDialog : Form
         throw new ArgumentException("Enter a positive number for "+field.AccessibleName+".");
     }
 
+    internal double Angle(TextBox field)
+    {
+        if(fx.Try(field.Text,"deg",out var value) && Math.Abs(value)<=360) return value;
+        throw new ArgumentException("Enter an angle up to 360° for "+field.AccessibleName+".");
+    }
+
     // Lengths holds the pipe length in mm for places along a pipe, and null for the others.
     internal bool Position(IWin32Window owner,string[] places,double?[] lengths,out int place,out double distance,out bool keep)
     {
