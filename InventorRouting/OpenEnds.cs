@@ -23,6 +23,20 @@ internal static class OpenEnds
         return rings.ToArray();
     }
 
+    // True when the component has a circular edge around this point and axis. All are in the same coordinates.
+    private const double Near = .01;
+    internal static bool Meets(ComponentOccurrence part, XYZ center, XYZ axis)
+    {
+        if (part.Suppressed || part.DefinitionDocumentType != DocumentTypeEnum.kPartDocumentObject) return false;
+        var box = part.RangeBox;
+        XYZ min = new(box.MinPoint), max = new(box.MaxPoint);
+        if (center.X < min.X - Near || center.Y < min.Y - Near || center.Z < min.Z - Near || center.X > max.X + Near || center.Y > max.Y + Near || center.Z > max.Z + Near) return false;
+        foreach (var body in RouteBuilder.Bodies(part))
+            foreach (Edge edge in body.Edges)
+                if (edge.Geometry is Circle circle && (new XYZ(circle.Center) - center).Length <= Near && Math.Abs(new XYZ(circle.Normal).Dot(axis)) > .9999) return true;
+        return false;
+    }
+
     // Distance from one ring to another along a shared axis and direction, or null.
     private static double? Ahead(Ring from, XYZ center, XYZ normal)
     {

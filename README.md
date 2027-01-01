@@ -1,10 +1,14 @@
-# Routing 2.6.3
+# Routing 2.6.4
 
 **Milestone 1** (version 2.6.1, commit `2de57e1`): the first complete version, with the security rules in place.
 
 C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is optional.
 
-[Installation ZIP](Release/Routing%202.6.3.zip) · [SHA-256](Release/Routing%202.6.3.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
+[Installation ZIP](Release/Routing%202.6.4.zip) · [SHA-256](Release/Routing%202.6.4.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
+
+## New in 2.6.4
+
+- A fitting at the target of a route, such as the reducer between DN 65 and DN 100, stays on the target when Finish replaces it. The pipe before it takes up the other length. Before, a gap could appear, for example 12.4 mm.
 
 ## New in 2.6.3
 

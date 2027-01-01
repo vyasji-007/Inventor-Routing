@@ -1,4 +1,4 @@
-# Routing 2.6.3
+# Routing 2.6.4
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is not needed.
 
@@ -77,7 +77,7 @@ When **Replace fittings from Content Center on Finish** is checked, Finish repla
 - The size comes from the saved list, by outside diameter, then standard, wall, angle and length. Content Center is not searched. Butt-welding fittings come first, parts that give only a DN later, and parts with free values last.
 - A flange must have the OD of the pipe. Welding neck flanges come first, then the one with the nearest dimensions. Blind flanges are never used. A gasket takes the DN and the pressure class of its flange. **Check the pressure class** of every flange and gasket. The message lists them. To fix the class, enter it in the pipe specification.
 - Each different size is created once. All parts are then replaced together, and the assemblies are updated at the end.
-- When a Content Center part has another length, the pipe next to it is adjusted and the rest of the route stays in place. A gasket of another thickness moves one of its flanges, and the pipe behind that flange is adjusted. Without such a pipe the part stays fabricated.
+- When a Content Center part has another length, the pipe next to it is adjusted and the rest of the route stays in place. An end that touches another component, such as the flange where a route ends, stays there too. A gasket of another thickness moves one of its flanges, and the pipe behind that flange is adjusted. Without such a pipe the part stays fabricated.
 - A message lists the parts that stay fabricated, with the reason, differences in wall thickness, and the time taken.
 - Straights and olets are not replaced. The fabricated files stay in the folder.
 - For an older route, use Continue Route and then Finish.

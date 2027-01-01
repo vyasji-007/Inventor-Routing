@@ -280,13 +280,28 @@ public sealed partial class Server
         target.Ends = rings.Select((r, i) =>
         {
             var link = target.Links[i];
-            bool free = link == null ? known && !(anchored is XYZ p && Same(p, r.Center)) : PipeBeside(route, link, item) != null;
+            bool free = link == null ? known && !(anchored is XYZ p && Same(p, r.Center)) && !Touches(top, owner, item, r) : PipeBeside(route, link, item) != null;
             // The face of a flange is its larger end. Both ends of a gasket are faces.
             string kind = Kind(item);
             return new FitEnd(r.Center, r.Normal, r.OD, free, kind == "Gasket" || kind == "Flange" && r.OD >= rings.Max(x => x.OD) - 1e-6);
         }).ToArray();
         target.Rings = rings;
         return target;
+    }
+
+    // A route can end at another component without a joint. That end must stay there, so the pipe before the fitting takes up another length.
+    private bool Touches(AssemblyDocument top, ComponentOccurrence? owner, ComponentOccurrence item, Ring end)
+    {
+        XYZ center = end.Center, ahead = end.Center + end.Normal;
+        if (owner != null) (center, ahead) = (Move(center, owner.Transformation), Move(ahead, owner.Transformation));
+        foreach (ComponentOccurrence part in top.ComponentDefinition.Occurrences.AllLeafOccurrences)
+            try
+            {
+                if (part.Name == item.Name && part.ParentOccurrence?.Name == owner?.Name) continue;
+                if (OpenEnds.Meets(part, center, ahead - center)) return true;
+            }
+            catch (System.Runtime.InteropServices.COMException ex) { Trace.WriteLine(ex.Message); }
+        return false;
     }
 
     // The pipe at the other side of a joint, when its length can be changed.

@@ -2,7 +2,7 @@
   <ClassId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClassId>
   <ClientId>{C7304D5A-8893-4717-B3FA-5CED37B8BFAA}</ClientId>
   <DisplayName>Routing</DisplayName>
-  <Description>Routing 2.6.3: fabricated pipe, fittings, flanges, gaskets and olets. Pipe specifications choose the Content Center standards of each route.</Description>
+  <Description>Routing 2.6.4: fabricated pipe, fittings, flanges, gaskets and olets. Pipe specifications choose the Content Center standards of each route.</Description>
   <Assembly>InventorRouting.dll</Assembly>
   <SupportedSoftwareVersionGreaterThan>29..</SupportedSoftwareVersionGreaterThan>
   <LoadAutomatically>1</LoadAutomatically>

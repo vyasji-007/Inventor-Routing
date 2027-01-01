@@ -61,6 +61,23 @@ internal static class ReplaceTest
     private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
 
     // The fabricated part in the route, and the library part in its own, differently turned coordinates.
+    // Stand-ins for a flange in the main assembly, with its pipe end at x = 10 cm.
+    private static void Meets()
+    {
+        Point P(double x, double y, double z) => Fake.Make<Point>("Point", ("X", () => x), ("Y", () => y), ("Z", () => z));
+        UnitVector V(double x, double y, double z) => Fake.Make<UnitVector>("Vector", ("X", () => x), ("Y", () => y), ("Z", () => z));
+        ComponentOccurrence Part(double at, UnitVector normal)
+        {
+            var circle = Fake.Make<Circle>("Circle", ("Center", () => P(at, 0, 0)), ("Normal", () => normal));
+            var body = Fake.Make<SurfaceBody>("Body", ("IsSolid", () => true), ("Edges", () => Fake.List<Edges>(new[] { Fake.Make<Edge>("Edge", ("Geometry", () => circle)) })));
+            return Fake.Make<ComponentOccurrence>("Flange", ("Suppressed", () => false), ("DefinitionDocumentType", () => DocumentTypeEnum.kPartDocumentObject),
+                ("RangeBox", () => Fake.Make<Box>("Box", ("MinPoint", () => P(10, -9, -9)), ("MaxPoint", () => P(18, 9, 9)))), ("SurfaceBodies", () => Fake.List<SurfaceBodies>(new[] { body })));
+        }
+        XYZ x = new(1, 0, 0);
+        Check(OpenEnds.Meets(Part(10, V(-1, 0, 0)), new XYZ(10, 0, 0), x) && OpenEnds.Meets(Part(10, V(1, 0, 0)), new XYZ(9.995, 0, 0), x), "The end touches the flange");
+        Check(!OpenEnds.Meets(Part(10, V(-1, 0, 0)), new XYZ(8.76, 0, 0), x), "12.4 mm away");
+        Check(!OpenEnds.Meets(Part(12, V(1, 0, 0)), new XYZ(10, 0, 0), x) && !OpenEnds.Meets(Part(10, V(0, 1, 0)), new XYZ(10, 0, 0), x), "Another circle");
+    }
     private static FitEnd[] Need(Segment s, params bool[] free)
     {
         var ends = s.Ends;
@@ -108,6 +125,12 @@ internal static class ReplaceTest
             Check(Swap.Find(Need(Reducer(here, 70, 50), false, false), Have(Reducer(there, 80, 5)), out shape) == null && shape, "Reducer between flanges");
         }
         Check(Swap.Find(Need(Segment.Reducer(here, 70, 48.3, 2, 2, true, 0), true, true), Have(Segment.Reducer(there, 70, 48.3, 2, 2, false, 0)), out _) == null, "Concentric does not replace eccentric");
+
+        // An automatic route from OD 73 to OD 114.3: the fabricated reducer is 114 mm long and the one of Content Center 101.6 mm.
+        // At the target the end stays, and the pipe before it grows by 12.4 mm.
+        need = Need(Segment.Reducer(here, 114, 114.3, 5, 6, false, 0), true, false);
+        Is(Swap.Find(need, Have(Segment.Reducer(there, 101.6, 114.3, 5, 6, false, 0)), out _), need, "Reducer at the target", -1.24, 0);
+        Meets();
 
         foreach (var (from, to) in new[] { (1, 2), (1, 3), (3, 1) })
         {
