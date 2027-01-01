@@ -1,5 +1,7 @@
 # Routing 2.6.1
 
+**Milestone 1** (tag `v2.6.1`): the first complete version, with the security rules in place.
+
 C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is optional.
 
 [Installation ZIP](Release/Routing%202.6.1.zip) · [SHA-256](Release/Routing%202.6.1.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
