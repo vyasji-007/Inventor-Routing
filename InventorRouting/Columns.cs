@@ -23,6 +23,8 @@ internal static class Columns
 {
     private static Regex Rule(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex DNName = Rule(@"^\W*(?:(?:branch|outlet|run|inlet|main|abgang|abzweig|small|large)[\s_\-]*)?(?:DN|NW|ND|Nennweite|Nominal[\s_]*(?:Diameter|Size|Pipe[\s_]*Size|Width|Bore)?)(?![A-Za-z])");
+    // Headings that stock tables use for the DN when no column is called DN, and the text that names a size.
+    private static readonly Regex DNMore = Rule(@"^\W*(?:NND|SIZE_SEL|Dy)(?![A-Za-z])"), SizeText = Rule(@"^\W*(?:Size[\s_]*(?:Designation)?|DESIGNATION)\W*$"), NotSize = Rule(@"length|bolt|thick|press|thread|weight|angle");
     private static readonly Regex ODName = Rule(@"^\W*(?:(?:branch|outlet|run|inlet|main|abgang|abzweig|small|large)[\s_\-]*)?(?:OD|O\.D\.?|D_?a|Pipe[\s_]*OD|Tube[\s_]*OD|Outside[\s_]*Dia\w*|Outer[\s_]*Dia\w*|Rohr[\s_\-]*(?:au(?:ß|ss)en)?durchmesser|Au(?:ß|ss)en(?:durchmesser|[\s\-]*Ø))(?![A-Za-z])");
     private static readonly Regex WallName = Rule(@"wall|wand(?:dicke|st)|^\W*[ts][\s_]?[12a]?\W*$|pipe[\s_]*thick");
     private static readonly Regex OtherThickness = Rule(@"flange|flansch|plate|blatt|gasket|dichtung");
@@ -42,11 +44,13 @@ internal static class Columns
     private static readonly Regex Inch = Rule(@"(?:(\d+)[\s\-]+)?(\d+)/(\d+)|\d+(?:[.,]\d+)?");
     private static bool IsInch(string units) => units.Trim().ToLowerInvariant() is "in" or "inch" or "\"";
     // ASME tables give the nominal size in inches, such as 1 1/2. A 2 is then DN 50, and a 20 is DN 500.
-    private static bool Nominal(IReadOnlyCollection<string> texts, string units) => IsInch(units) || texts.Any(t => t.Contains('/') && Regex.IsMatch(t, @"(?<!\d)[1-9]/(?:2|4|8|16)(?!\d)")) ||
-        texts.Count(t => DN(t, 0, true) != null) > texts.Count(t => DN(t, 0) != null);
+    private static readonly Regex Metric = Rule(@"^\s*(?:M|DN)\s*\d");
+    private static bool Nominal(IReadOnlyCollection<string> texts, string units) => !texts.All(t => t.Length == 0 || Metric.IsMatch(t)) && (IsInch(units) || texts.Any(t => t.Contains('/') && Regex.IsMatch(t, @"(?<!\d)[1-9]/(?:2|4|8|16)(?!\d)")) ||
+        texts.Count(t => DN(t, 0, true, true) != null) > texts.Count(t => DN(t, 0, false, true) != null));
 
     // "50", "DN 50", "DN50/40" and "50x40" all start with the main DN.
-    private static int? DN(string text, int position, bool inch = false)
+    // A table can have sizes that no pipe of Routing has, such as DN 1400 or 63. Strict leaves those out.
+    private static int? DN(string text, int position, bool inch = false, bool strict = false)
     {
         if (inch)
         {
@@ -54,23 +58,32 @@ internal static class Columns
             if (sizes.Count <= position) return null;
             var m = sizes[position];
             double N(int i) => m.Groups[i].Success && double.TryParse(m.Groups[i].Value, out double n) ? n : 0;
-            return m.Groups[3].Success ? N(3) > 0 ? Sizes.Nominal(N(1) + N(2) / N(3)) : null : Sizes.Number(m.Value) is double whole ? Sizes.Nominal(whole) : null;
+            int? dn = m.Groups[3].Success ? N(3) > 0 ? Sizes.Nominal(N(1) + N(2) / N(3)) : null : Sizes.Number(m.Value) is double whole ? Sizes.Nominal(whole) : null;
+            return strict && dn is int d && !Sizes.IsDN(d) ? null : dn;
         }
         var numbers = Whole.Matches(text);
         if (numbers.Count <= position || Sizes.Number(numbers[position].Value) is not double v || v != Math.Floor(v)) return null;
-        return Sizes.IsDN((int)v) ? (int)v : null;
+        return Sizes.IsDN((int)v) || !strict && v is >= 3 and <= 4000 ? (int)v : null;
     }
 
     internal static ColumnMap Guess(SizeTable table, string type)
     {
         int count = table.Rows.Length;
         if (count == 0) return new ColumnMap();
+        static bool Size(Column c) => (Named(DNName, c) || Named(DNMore, c) || Named(SizeText, c)) && !Named(NotSize, c);
         var all = table.Columns.Select((c, i) => (Column: c, Text: table.Rows.Select(r => r.Values[i]).ToArray(), Inch: false))
-            .Select(c => Named(DNName, c.Column) ? c with { Inch = Nominal(c.Text, c.Column.Units) } : c).ToArray();
+            .Select(c => Size(c.Column) ? c with { Inch = Nominal(c.Text, c.Column.Units) } : c).ToArray();
         bool two = type is "Reducer" or "Tee";
 
-        var named = all.Where(c => Named(DNName, c.Column) && Share(c.Text.Count(t => DN(t, 0, c.Inch) != null), count) >= .8)
-            .OrderBy(c => IsSecond(c.Column)).ToArray();
+        // A column of known sizes is better than one that only holds whole numbers.
+        var named = all.Where(c => Named(DNName, c.Column) && Size(c.Column) && Share(c.Text.Count(t => DN(t, 0, c.Inch) != null), count) >= .8)
+            .OrderBy(c => Share(c.Text.Count(t => DN(t, 0, c.Inch, true) != null), count) < .3).ThenBy(c => IsSecond(c.Column)).ToArray();
+        if (named.Length == 0) named = all.Where(c => Named(DNMore, c.Column) && Size(c.Column) && Share(c.Text.Count(t => DN(t, 0, c.Inch) != null), count) >= .8).Take(1).ToArray();
+        if (named.Length == 0) named = all.Where(c => Named(SizeText, c.Column) && Share(c.Text.Count(t => DN(t, 0, c.Inch, true) != null), count) >= .6).Take(1).ToArray();
+        // Some tables keep another number under DN. A column with more known sizes is then the real one.
+        double Strict((Column Column, string[] Text, bool Inch) c) => Share(c.Text.Count(t => DN(t, 0, c.Inch, true) != null), count);
+        var more = all.Where(c => Named(DNMore, c.Column) && Size(c.Column)).OrderByDescending(Strict).FirstOrDefault();
+        if (named.Length > 0 && more.Text != null && Strict(more) > Strict(named[0]) + .2) named = new[] { more };
         var dn = named.FirstOrDefault();
         var dn2 = two ? named.Skip(1).FirstOrDefault(c => !c.Text.SequenceEqual(dn.Text)) : default;
         int?[] main = table.Rows.Select((_, i) => dn.Text == null ? null : DN(dn.Text[i], 0, dn.Inch)).ToArray();
@@ -83,20 +96,33 @@ internal static class Columns
         // Known sizes weigh more than the heading. A flange also has a large diameter called D.
         double Score((Column Column, double?[] MM) c, int?[] dns)
         {
-            int known = dns.Count(d => d != null);
-            double fit = known > 0 ? Share(Enumerable.Range(0, count).Count(i => dns[i] is int d && c.MM[i] is double v && Sizes.Fits(d, v)), known) :
+            int known = dns.Count(d => d is int n && Sizes.IsDN(n));
+            double fit = known > 0 ? Share(Enumerable.Range(0, count).Count(i => dns[i] is int d && Sizes.IsDN(d) && c.MM[i] is double v && Sizes.Fits(d, v)), known) :
                 Share(c.MM.Count(v => v is double d && Sizes.Known(d)), count);
             bool name = Named(ODName, c.Column);
             return fit >= .6 || (name && c.MM.Count(v => v is double d && Sizes.Known(d)) >= count * .5) ? 2 * fit + (name ? 1 : 0) :
                 // A clear heading is enough for a size that Routing does not know. A flange has more than one outside diameter.
                 name && type != "Flange" ? .6 : 0;
         }
+        // Plastic pipe and instrument tube: the size is the outside diameter, and another column repeats it.
+        Column? Repeats((Column Column, string[] Text, bool Inch) size, int position)
+        {
+            if (size.Text == null || type == "Gasket") return null;
+            var named = size.Text.Select(t => Exact(t, position, size.Inch)).ToArray();
+            bool tube = named.Count(v => v is double d && (size.Inch ? Sizes.Tube.Contains(d) : Sizes.Plastic.Any(p => p == d))) >= Math.Max(1, count * .15);
+            return tube ? lengths.Where(c => Enumerable.Range(0, count).Count(i => named[i] is double d && c.MM[i] is double v && Math.Abs(v - d * (size.Inch ? 25.4 : 1)) <= .03) >= count * .9).Select(c => c.Column).FirstOrDefault() : null;
+        }
         var od = type == "Gasket" ? default : lengths.Select(c => (c.Column, c.MM, Score: Score(c, main) - (two && IsSecond(c.Column) ? .1 : 0)))
             .Where(c => c.Score > .5).OrderByDescending(c => c.Score).FirstOrDefault();
+        if (all.Where(c => Size(c.Column)).OrderBy(c => IsSecond(c.Column)).Select(c => (Size: c, Column: Repeats(c, 0))).FirstOrDefault(c => c.Column != null) is { Column: Column repeated } found)
+        {
+            od = lengths.Where(c => c.Column == repeated).Select(c => (c.Column, c.MM, 1d)).First();
+            if (found.Size.Inch) dn = default;
+        }
         (Column Column, double?[] MM) od2 = default;
         if (two && od.Column != null)
         {
-            bool sized = side.Any(d => d != null);
+            bool sized = side.Any(d => d is int n && Sizes.IsDN(n));
             od2 = lengths.Where(c => c.Column != od.Column && !c.MM.SequenceEqual(od.MM))
                 .Select(c => (c.Column, c.MM, Score: Score(c, sized ? side : new int?[count]) + (IsSecond(c.Column) ? .5 : 0)))
                 // A length can equal a pipe size by chance. Without a second DN, ask for a matching heading too.
@@ -117,10 +143,21 @@ internal static class Columns
         return new ColumnMap(dn.Column?.Key ?? "", dn2.Column?.Key ?? "", od.Column?.Key ?? "", od2.Column?.Key ?? "", wall?.Key ?? "", schedule?.Key ?? "");
     }
 
+    // The number itself, such as 0.3125 for 5/16.
+    private static double? Exact(string text, int position, bool inch)
+    {
+        var found = Inch.Matches(text);
+        if (found.Count <= position) return null;
+        var m = found[position];
+        if (!m.Groups[3].Success) return Sizes.Number(m.Value);
+        double N(int i) => m.Groups[i].Success && double.TryParse(m.Groups[i].Value, out double n) ? n : 0;
+        return N(3) > 0 ? N(1) + N(2) / N(3) : null;
+    }
+
     private static readonly Regex Reducing = Rule(@"reduc|reduzier|unequal|ungleich");
-    // A reducing tee needs its branch size too. Otherwise it would pass for an equal tee.
-    internal static bool Complete(ColumnMap map, string type, string name) => type.Length > 0 &&
-        (type == "Gasket" ? map.DN.Length > 0 || map.OD.Length > 0 : map.OD.Length > 0 && (type != "Reducer" && !(type == "Tee" && Reducing.IsMatch(name)) || map.OD2.Length > 0));
+    internal static bool IsReducing(string type, string name) => type == "Reducer" || type == "Tee" && Reducing.IsMatch(name);
+    // Many flanged, threaded and socket fittings give only the DN. Finish then compares the DN, and the model of the part confirms the OD.
+    internal static bool Complete(ColumnMap map, string type) => type.Length > 0 && (map.DN.Length > 0 || map.OD.Length > 0);
 
     internal static IEnumerable<FittingSize> Read(SizeTable table, ColumnMap map, string type)
     {

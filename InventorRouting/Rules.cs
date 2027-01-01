@@ -15,8 +15,6 @@ internal static class Rules
     private static readonly string[] Fittings = { "DIN 11865", "EN 10253", "EN 10374" };
     private static readonly string[] Connections = { "DIN 11864", "EN 1092", "DIN 32676", "EN 1514", "DIN 11851", "DIN 11853", "ISO 2852" };
     private static readonly string[] GasketsOnly = { "EN 1514", "ISO 2852" };
-    // These are screw or clamp connection systems, so the word "thread" does not rule them out.
-    private static readonly string[] Screwed = { "DIN 11851", "DIN 11853", "DIN 11864" };
     internal static IEnumerable<string> Standards => Fittings.Concat(Connections);
 
     private static Regex Rule(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
@@ -76,13 +74,22 @@ internal static class Rules
         return allowed.Contains(type) ? type : null;
     }
     // For families that follow another standard, and for listed ones whose name says something unexpected.
-    internal static string? AnyType(string name, string folder, string description) => Kind(name, Types) ??
-        (Other.IsMatch(name) ? null : folder.Split(':', '/', '\\').Reverse().Select(f => Kind(f, Types)).FirstOrDefault(t => t != null) ?? Kind(description, Types));
+    internal static string? AnyType(string name, string folder, string description)
+    {
+        // A branch "with sockets for sealing rings" is no gasket. What follows "with" or "for" counts only when nothing else helps.
+        string head = Joining.Split(" " + name)[0];
+        string? named = Head(head), after = Kind(name, Types);
+        if (named != null) return named;
+        if (Other.IsMatch(head)) return null;
+        string? inside = folder.Split(':', '/', '\\').Reverse().Select(f => Kind(f, Types)).FirstOrDefault(t => t != null);
+        return after == "Gasket" && inside != null ? inside : after ?? inside ?? Kind(description, Types);
+    }
+    private static string? Head(string head) => Words.FirstOrDefault(w => w.Words.IsMatch(head)).Type;
     private static readonly Regex Shape = Rule(@"(?<![A-Za-z])(?:y[\s\-]?bends?|street|twin|double|side outlet|cross(?:es)?)(?![A-Za-z])"), Reduced = Rule(@"reduc|reduzier");
     // Parts that share a word with a fitting but have another shape. They can be placed by hand and never replace a fitting.
     internal static bool Unusual(string type, string name) => type is "Elbow" or "Tee" && Shape.IsMatch(name) || type == "Elbow" && Reduced.IsMatch(name) || type == "Flange" && Blind.IsMatch(name);
     // The name says that it is a pipe, cap, nut or another part.
-    internal static bool OtherPart(string name) => Kind(name, Types) == null && Other.IsMatch(name);
+    internal static bool OtherPart(string name) => Head(Joining.Split(" " + name)[0]) == null && Other.IsMatch(name);
     internal static bool Listed(string standard) => Standards.Contains(standard);
     internal static string[] Allowed(string standard) => GasketsOnly.Contains(standard) ? new[] { "Gasket" } :
         Fittings.Contains(standard) ? new[] { "Elbow", "Tee", "Reducer" } : new[] { "Flange", "Gasket" };
@@ -126,44 +133,6 @@ internal static class Rules
     private static readonly Regex Class = Rule(@"(?<![A-Za-z])(?:class|cl\.?|PN)\s*(\d+)(?!\d)|(?<![A-Za-z\d])(\d+)\s*(?:LB|K)(?![A-Za-z])");
     // The pressure class in a name, such as 150 or 16. A gasket takes the class of its flange.
     internal static string Rating(string name) => Class.Match(name) is { Success: true } m ? m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value : "";
-
-    private static readonly Regex Supplier = Rule(@"(?<![A-Za-z])PARKER(?![A-Za-z])");
-    private static readonly Regex Material = Rule(@"brass|copper|bronze|messing|kupfer|rotguss|(?<![A-Za-z])Cu(?:Zn|Sn|Al|Ni|[\s\-]?DHP)|(?<!\d)1092-3(?!\d)");
-    private static readonly Regex Ends = Rule(@"(?<!un)thread|(?<![A-Za-z])screwed|(?<![A-Za-z])NPT(?![A-Za-z])|socket|gewinde|(?<![A-Za-z])muffe|(?<![A-Za-z])flared|solder");
-    private static readonly Regex Forged = Rule(@"(?<![A-Za-z])forged|geschmiedet");
-    private static readonly Regex Flanged = Rule(@"(?<![A-Za-z])flanged|flansch");
-
-    internal const string Heavier = "schedule above STD";
-    // What is unusual about one size, or null.
-    internal static string? SizeWarning(SizeTable table, SizeRow row)
-    {
-        for (int i = 0; i < row.Values.Length; i++)
-        {
-            string text = row.Values[i];
-            if ((IsSchedule(table.Columns[i].Heading) || IsSchedule(table.Columns[i].Key)) && HeavySchedule(text)) return Heavier;
-            var word = Supplier.Match(text);
-            if (!word.Success) word = Material.Match(text);
-            if (word.Success) return $"contains \u201c{word.Value}\u201d";
-        }
-        return null;
-    }
-
-    // The word that needs a warning, or null. Text is the family's own name and standard.
-    // Folders and descriptions often mention other parts, so they do not count.
-    internal static string? Unwanted(string standard, string type, string text)
-    {
-        var rules = new List<Regex> { Supplier, Material };
-        if (!Screwed.Contains(standard)) rules.Add(Ends);
-        if (type is "Elbow" or "Tee" or "Reducer") { rules.Add(Forged); rules.Add(Flanged); }
-        return rules.Select(r => r.Match(text)).FirstOrDefault(m => m.Success)?.Value;
-    }
-
-    // Schedules run from 5 up to STD. Heavier ones get a warning.
-    private static readonly Regex Heavy = Rule(@"^\s*(?:SCH(?:EDULE)?\.?\s*)?(?:60|80S?|100|120|140|160|XS|XXS|XH|XXH)\s*$");
-    private static readonly Regex ScheduleName = Rule(@"^\W*sch(?:ed(?:ule)?)?(?![A-Za-z])|^\s*SN\s*$");
-    // Not Schenkel, Schweissnaht and other words that start the same way.
-    internal static bool IsSchedule(string heading) => ScheduleName.IsMatch(heading);
-    internal static bool HeavySchedule(string text) => Heavy.IsMatch(text);
 
     // Stock Inventor folder ids also cover translated installations.
     private static readonly Dictionary<string, string> Folders = new(StringComparer.OrdinalIgnoreCase)

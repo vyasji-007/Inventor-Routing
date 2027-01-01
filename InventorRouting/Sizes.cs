@@ -62,13 +62,25 @@ internal static class Sizes
     // Nominal pipe sizes in inches that are not 25 mm for each inch.
     private static readonly Dictionary<double, int> Inches = new()
     { [.125] = 6, [.25] = 8, [.375] = 10, [.5] = 15, [.75] = 20, [1] = 25, [1.25] = 32, [1.5] = 40, [2] = 50, [2.5] = 65, [3] = 80, [3.5] = 90, [4] = 100, [5] = 125, [6] = 150 };
-    internal static int? Nominal(double inch) => Inches.TryGetValue(inch, out int dn) ? dn : inch >= 8 && inch == Math.Floor(inch) && byDN.ContainsKey((int)inch * 25) ? (int)inch * 25 : null;
+    internal static int? Nominal(double inch) => Inches.TryGetValue(inch, out int dn) ? dn : inch is >= 8 and <= 160 && inch == Math.Floor(inch) ? (int)inch * 25 : null;
     // Tube sizes used by the inch and ISO series of the hygienic standards.
     private static readonly double[] Series = { 12, 12.7, 17.2, 19.05, 25, 25.4, 38, 38.1, 40, 50.8, 51, 63.5, 70, 76.2, 101.6, 152.4 };
     private static readonly Dictionary<int, Pipe> byDN = All.ToDictionary(p => p.DN);
     private const double Tolerance = .16;
 
     internal static bool IsDN(int dn) => byDN.ContainsKey(dn);
+    // Plastic pipe is named after its outside diameter. These numbers are never the DN of a steel pipe.
+    internal static readonly int[] Plastic = { 63, 75, 110, 140, 160, 180, 225, 280, 315, 355, 630 };
+    // The same for instrument tube in inches, such as 5/16.
+    internal static readonly double[] Tube = { .1875, .3125, .4375, .5625, .625, .875 };
+    // Every DN that a pipe with this OD can have. Larger pipes follow the same rule as the last sizes of the chart.
+    internal static int[] DNs(double od)
+    {
+        var found = All.Where(p => Fits(p.DN, od)).Select(p => p.DN).ToList();
+        if (Plastic.FirstOrDefault(p => Math.Abs(p - od) <= Tolerance) is int same and > 0) found.Add(same);
+        if (od > 1230 && (int)Math.Round(od / 101.6) * 100 is int large && Math.Abs(large * 1.016 - od) <= 8) found.Add(large);
+        return found.ToArray();
+    }
     internal static bool Fits(int dn, double od) => byDN.TryGetValue(dn, out var pipe) && pipe.OD.Concat(Elsewhere.GetValueOrDefault(dn, Array.Empty<double>())).Any(d => Math.Abs(d - od) <= Tolerance);
     // Without a DN beside it, a small round number can be any length. So only the larger sizes of other tables count here.
     internal static bool Known(double od) => All.Any(p => p.DN >= 50 ? Fits(p.DN, od) : p.OD.Any(d => Math.Abs(d - od) <= Tolerance)) || Series.Any(d => Math.Abs(d - od) <= Tolerance);

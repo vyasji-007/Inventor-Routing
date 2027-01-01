@@ -74,13 +74,13 @@ internal sealed class Specifications
     private void Save(Data next) { Library.Write(file, next); data = next; }
 
     // The types for which nothing usable is saved, so that the user hears it before routing.
-    internal static string[] Missing(Library library, PipeSpec spec) => Rules.Types.Where(t => !library.Families.Any(f => f.Type == t && f.Ready && spec.Allows(f))).ToArray();
+    internal static string[] Missing(Library library, PipeSpec spec) => Rules.Types.Where(t => !library.Families.Any(f => f.Type == t && f.Matched && spec.Allows(f))).ToArray();
 
     // The pipe sizes behind the elbows and reducers of a specification, smallest first.
     internal static Option[] Pipes(Library library, PipeSpec spec)
     {
         var found = new Dictionary<(double, double), Option>();
-        foreach (var f in library.Families.Where(f => f.Ready && f.Type is "Elbow" && f.Warning.Length == 0 && spec.Allows(f)))
+        foreach (var f in library.Families.Where(f => f.Matched && f.Type is "Elbow" && spec.Allows(f)))
         {
             SizeTable table;
             try { table = library.Table(f); }

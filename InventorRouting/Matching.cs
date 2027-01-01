@@ -17,7 +17,7 @@ internal sealed record Want(string Type, double OD, double OD2, double Wall, dou
     public override string ToString() => $"{Type} OD {N(OD)}{(Math.Abs(OD - OD2) > .1 ? " / " + N(OD2) : "")}{(Type == "Elbow" ? $", {N(Angle)}°" : "")}{(Standards.Length > 0 ? ", " + string.Join(" or ", Standards) : "")}";
 }
 
-internal sealed record Candidate(Family Family, string Row, double? Wall, string Warning = "");
+internal sealed record Candidate(Family Family, string Row, double? Wall);
 
 // Ranks the saved sizes. It reads only the saved list, never Content Center.
 internal static class Matcher
@@ -36,12 +36,11 @@ internal static class Matcher
     internal static Candidate[] Rank(Library library, Want want, PipeSpec? spec = null)
     {
         var result = new List<(Candidate Item, int Level, double Part, double Wall, int Angle, double Size)>();
-        bool table = spec == null || spec.Body == PipeSpec.Table, joint = want.Type is "Flange" or "Gasket";
-        // Gaskets often give only the DN.
-        var dns = Sizes.All.Where(p => Sizes.Fits(p.DN, want.OD)).Select(p => p.DN).ToArray();
-        foreach (var family in library.Families.Where(f => f.Ready && f.Type == want.Type && spec?.Allows(f) != false && !Rules.Unusual(f.Type, f.Name)))
+        bool joint = want.Type is "Flange" or "Gasket";
+        // Many tables give only the DN. The model of the part confirms the OD before anything is replaced.
+        int[] dns = Sizes.DNs(want.OD), dns2 = Sizes.DNs(want.OD2);
+        foreach (var family in library.Families.Where(f => f.Matched && f.Type == want.Type && spec?.Allows(f) != false && !Rules.Unusual(f.Type, f.Name)))
         {
-            // Another standard or a warning is only a second choice. It never comes before a part without one.
             bool same = want.Standards.Length == 0 || want.Standards.Any(s => s.StartsWith(family.Standard, StringComparison.Ordinal));
             if (want.Type == "Reducer" && (want.Eccentric ? Even : Off).IsMatch(family.Name)) continue;
             double? named = want.Type == "Elbow" ? AngleOf(family.Name) : null;
@@ -61,10 +60,15 @@ internal static class Matcher
             int angleColumn = Array.FindIndex(sizes.Columns, c => AngleName.IsMatch(c.Heading) || AngleName.IsMatch(c.Key));
             foreach (var (row, size) in sizes.Rows.Zip(Columns.Read(sizes, family.Map, family.Type)))
             {
-                if (want.Type == "Gasket" ? !(size.OD is double g0 ? Math.Abs(g0 - want.OD) <= SameOD || size.DN is int n && dns.Contains(n) : size.DN is int m && dns.Contains(m)) :
-                    size.OD is not double o || Math.Abs(o - want.OD) > SameOD) continue;
-                double od = size.OD ?? want.OD;
-                if (want.Type != "Elbow" && !joint && Math.Abs((size.OD2 ?? od) - want.OD2) > SameOD) continue;
+                bool byDN = size.DN is int n && dns.Contains(n);
+                if (size.OD is double o ? Math.Abs(o - want.OD) > SameOD && !(want.Type == "Gasket" && byDN) : !byDN) continue;
+                if (want.Type != "Elbow" && !joint)
+                {
+                    bool second = size.OD2 is double o2 ? Math.Abs(o2 - want.OD2) <= SameOD : size.DN2 is int n2 && n2 != size.DN ? dns2.Contains(n2) :
+                        // Without a second size, a reducing tee would pass for an equal one.
+                        !Columns.IsReducing(want.Type, family.Name) && Math.Abs(want.OD2 - want.OD) <= SameOD;
+                    if (!second) continue;
+                }
                 double? angle = named ?? (want.Type == "Elbow" && angleColumn >= 0 ? Sizes.Number(row.Values[angleColumn].TrimEnd('°', ' ')) : null);
                 if (angle is double g && g > 0 && Math.Abs(g - want.Angle) > .1) continue;
                 var values = row.Values.Select((v, i) => Columns.Millimetres(v, sizes.Columns[i].Units)).OfType<double>().ToArray();
@@ -72,12 +76,9 @@ internal static class Matcher
                 double missing = joint ? Math.Round(want.Sizes.Sum(group => group.Min(s => values.Select(v => Math.Abs(v - s)).DefaultIfEmpty(1000).Min())), 1) :
                     want.Sizes.Count(group => !group.Any(s => values.Any(v => Math.Abs(v - s) <= SameSize)));
                 double wall = joint ? 0 : size.Wall is double w ? Math.Round(Math.Abs(w - want.Wall), 1) : .5;
-                // A heavy schedule is right when the pipe has the same wall.
-                string heavy = Rules.SizeWarning(sizes, row) ?? "";
-                if (heavy == Rules.Heavier && wall <= .15) heavy = "";
-                string warning = string.Join("; ", new[] { same || !table || joint || !Rules.Listed(family.Standard) ? "" : "standard is " + family.Standard, family.Warning, heavy }.Where(w => w.Length > 0));
-                int level = family.Warning.Length > 0 ? 2 : warning.Length > 0 ? 1 : 0;
-                result.Add((new Candidate(family, row.Id, size.Wall, warning), level, part, wall, angle == null && want.Type == "Elbow" ? 1 : 0, missing));
+                // A known OD comes before a DN. A part with free values, such as an elbow with any angle, comes last.
+                int level = family.Custom ? 3 : joint || size.OD != null ? 0 : 1;
+                result.Add((new Candidate(family, row.Id, size.Wall), level, part + (want.Type == "Flange" && size.OD == null ? 2 : 0), wall, angle == null && want.Type == "Elbow" ? 1 : 0, missing));
             }
         }
         return result.OrderBy(r => r.Level).ThenBy(r => r.Part).ThenBy(r => r.Wall).ThenBy(r => r.Angle).ThenBy(r => r.Size).Select(r => r.Item).ToArray();

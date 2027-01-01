@@ -45,6 +45,56 @@ internal static class SpecificationTest
         foreach (var (type, name, want) in new[] { ("Elbow", "Return Bend 180", false), ("Elbow", "Y-Bend", true), ("Elbow", "Reducing Elbow", true), ("Tee", "Reducing Tee", false), ("Flange", "Blind Flange", true), ("Elbow", "Street Elbow", true) }) Same(want, Rules.Unusual(type, name), name);
     }
 
+    // Tables as stock Content Center families have them. Many give only the DN, under several headings.
+    private static void Headings(string root)
+    {
+        (string Type, string Name, SizeTable Table, string Want)[] all =
+        {
+            ("Elbow", "Threaded elbow", Table(new[] { "MD:in", "ND" }, new[] { "0.3", "1/4" }, new[] { "2.2", "2" }), "50//"),
+            ("Gasket", "Flat gasket", Table(new[] { "Member", "NND", "IND1:mm", "PN" }, new[] { "1", "M50", "61", "6" }, new[] { "2", "M1400", "1422", "6" }), "1400//"),
+            ("Flange", "Flange", Table(new[] { "Nominal size of bolts", "DN", "D:mm" }, new[] { "M16", "M50", "165" }, new[] { "M30", "M1400", "1630" }), "1400//"),
+            ("Flange", "Neck flange", Table(new[] { "Dy", "ND" }, new[] { "50", "M58" }, new[] { "200", "M222" }, new[] { "300", "M330" }), "300//"),
+            ("Elbow", "Socket bend", Table(new[] { "d:mm", "ND" }, new[] { "63", "M63" }, new[] { "110", "M110" }), "110//110"),
+            ("Elbow", "Tube elbow", Table(new[] { "B:mm", "T:mm", "ND" }, new[] { "13.7", "6.35", "1/4" }, new[] { "15", "7.9375", "5/16" }, new[] { "17.1", "9.525", "3/8" }), "//9.525"),
+            ("Tee", "Flanged reducing tee", Table(new[] { "ND1", "ND2" }, new[] { "M80", "M50" }, new[] { "M100", "M80" }), "100/80/"),
+            ("Reducer", "Turned part", Table(new[] { "ND", "ND1" }, new[] { "M18", "M14" }, new[] { "M20", "M16" }), "20/16/")
+        };
+        foreach (var a in all)
+        {
+            var size = Columns.Read(a.Table, Columns.Guess(a.Table, a.Type), a.Type).Last();
+            Same(a.Want, FormattableString.Invariant($"{size.DN}/{size.DN2}/{size.OD}"), a.Name);
+        }
+        Same("50|63|1400", string.Join("|", new[] { 60.3, 63, 1422.4 }.SelectMany(Sizes.DNs)), "DN of an OD");
+        foreach (var (name, folder, want) in new[] { ("45 Deg Branch with Sockets for Sealing Ring", "Fittings:Y Bends", "Elbow"), ("Pipe with Socket for Sealing Ring", "Pipes", null), ("Gasket for flange", "Gaskets", "Gasket"), ("Elbow with flange", "", "Elbow") }) Same(want, Rules.AnyType(name, folder, ""), name);
+
+        // A family without an OD is found by its DN, after one with the right OD. A reducing tee never passes for an equal one.
+        try
+        {
+            string[] plain = { "DN", "OD:mm" };
+            var saved = new[]
+            {
+                ("Elbow", "Elbow by DN", all[0].Table), ("Elbow", "Elbow by OD", Table(plain, new[] { "50", "60.3" })), ("Elbow", "Elbow free", Table(plain, new[] { "50", "60.3" })), ("Elbow", "Elbow without sizes", Table(new[] { "Part" }, new[] { "224-6" })),
+                ("Tee", "Flanged reducing tee", all[6].Table), ("Tee", "Reducing tee without branch", Table(new[] { "DN" }, new[] { "80" }))
+            }.Select((a, i) =>
+            {
+                string table = i.ToString("x32");
+                Library.Write(Path.Combine(root, "Tables", table + ".json"), a.Item3);
+                // Saved by an earlier version, so without columns.
+                return new Family("id " + i, "", "", a.Item1, "ISO 1", a.Item2, "1", new ColumnMap(), a.Item3.Rows.Length, table, a.Item2 == "Elbow free");
+            }).ToArray();
+            Library.Write(Path.Combine(root, "Families.json"), new { Schema = 1, Updated = DateTime.Now, Families = saved });
+            var library = new Library(root);
+            Check(library.Families.All(f => f.Ready), "All can be used");
+            string Found(Want want) => string.Join("|", Matcher.Rank(library, want).Select(c => c.Family.Name));
+            Same("Elbow by OD|Elbow by DN|Elbow free", Found(new Want("Elbow", 60.3, 60.3, 3, 90, false, Array.Empty<string>(), Array.Empty<double[]>())), "Order of elbows");
+            Same("Flanged reducing tee", Found(new Want("Tee", 88.9, 60.3, 3, 90, false, Array.Empty<string>(), Array.Empty<double[]>())), "Reducing tee");
+            Same("", Found(new Want("Tee", 88.9, 88.9, 3, 90, false, Array.Empty<string>(), Array.Empty<double[]>())), "No equal tee");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        string file = CenterPicker.CustomName("Elbow: 45° / custom", "a", "b");
+        Check(file.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && file == CenterPicker.CustomName("Elbow: 45° / custom", "a", "b") && file != CenterPicker.CustomName("Elbow: 45° / custom", "a", "c"), file);
+    }
+
     // Writes a library the way an update does, with the families of two standards for each type.
     private static Library Make(string root)
     {
@@ -197,6 +247,7 @@ internal static class SpecificationTest
         {
             Inches();
             Names();
+            Headings(root + " h");
             var library = Make(root);
             var specs = new Specifications(root);
             Replace(library, specs);

@@ -12,7 +12,6 @@ internal sealed class LibraryWindow : Form
     private const string All = "All", None = "(none)";
     private readonly Library library;
     private readonly ComboBox type = Box(), standard = Box(), editType = Box();
-    private readonly CheckBox attention = new() { Text = "Only with a warning", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
     private readonly CheckBox leftOut = new() { AutoSize = true, Margin = new Padding(12, 6, 3, 3), AccessibleName = "Left out" };
     // Other parts have a list of their own, so that they never mix with the fittings.
     private readonly CheckBox others = new() { AutoSize = true, Margin = new Padding(12, 6, 3, 3), AccessibleName = "Other parts" };
@@ -23,7 +22,7 @@ internal sealed class LibraryWindow : Form
     private readonly (string Label, ComboBox Box)[] columns = new[] { "DN", "Second DN", "Pipe OD", "Second OD", "Wall", "Schedule" }.Select(n => (n, Box())).ToArray();
     private readonly Button save = new() { Text = "Save correction", AutoSize = true, Enabled = false };
     private readonly SplitContainer split = new() { Dock = DockStyle.Fill, FixedPanel = FixedPanel.None };
-    private readonly Label summary = new() { Dock = DockStyle.Bottom, AutoSize = false, Height = 78, Padding = new Padding(12, 8, 12, 4), UseMnemonic = false };
+    private readonly Label summary = new() { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(12, 8, 12, 8), UseMnemonic = false, AccessibleName = "Summary" };
     private readonly string notice;
     private bool filling;
     private Family? current;
@@ -50,7 +49,7 @@ internal sealed class LibraryWindow : Form
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 2), WrapContents = true };
         Label Caption(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(6, 7, 0, 3) };
-        top.Controls.AddRange(new Control[] { Caption("Type"), type, Caption("Standard"), standard, attention, leftOut, others, include, includeAll, exclude });
+        top.Controls.AddRange(new Control[] { Caption("Type"), type, Caption("Standard"), standard, leftOut, others, include, includeAll, exclude });
         this.notice = notice;
 
         families.Columns.Add("Status", "Status");
@@ -58,9 +57,8 @@ internal sealed class LibraryWindow : Form
         families.Columns.Add("Standard", "Standard");
         families.Columns.Add("Family", "Family");
         families.Columns.Add("Sizes", "Sizes");
-        families.Columns.Add("Warning", "Warning");
         families.MultiSelect = true;
-        foreach (var (column, weight) in families.Columns.Cast<DataGridViewColumn>().Zip(new[] { 70, 50, 75, 150, 35, 150 }, (c, w) => (c, w))) column.FillWeight = weight;
+        foreach (var (column, weight) in families.Columns.Cast<DataGridViewColumn>().Zip(new[] { 60, 50, 90, 220, 35 }, (c, w) => (c, w))) column.FillWeight = weight;
         split.Panel1.Controls.Add(families);
 
         var editor = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, Padding = new Padding(4) };
@@ -81,6 +79,10 @@ internal sealed class LibraryWindow : Form
         Controls.Add(split);
         Controls.Add(top);
         Controls.Add(summary);
+        // The text wraps at the width of the window and takes the height that it needs.
+        void Wrap() => summary.MaximumSize = new System.Drawing.Size(ClientSize.Width, 0);
+        Wrap();
+        ClientSizeChanged += (_, _) => Safe.Run(this, Wrap);
 
         type.Items.Add(All);
         type.Items.AddRange(Rules.Types);
@@ -90,7 +92,6 @@ internal sealed class LibraryWindow : Form
         type.SelectedIndex = standard.SelectedIndex = 0;
         type.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Fill());
         standard.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Fill());
-        attention.CheckedChanged += (_, _) => Safe.Run(this, () => Fill());
         leftOut.CheckedChanged += (_, _) => Safe.Run(this, () => { if (leftOut.Checked) others.Checked = false; Fill(); });
         others.CheckedChanged += (_, _) => Safe.Run(this, () => { if (others.Checked) leftOut.Checked = false; Fill(); });
         include.Click += (_, _) => Safe.Run(this, () => Include(families.SelectedRows.Cast<DataGridViewRow>()));
@@ -134,12 +135,10 @@ internal sealed class LibraryWindow : Form
         var fittings = library.Families.Where(f => !f.Other).ToArray();
         var bodies = fittings.GroupBy(f => Rules.Body(f.Exact, f.Library)).OrderByDescending(g => g.Count()).Select(g => $"{(g.Key.Length > 0 ? g.Key : "other")} {g.Count():N0}");
         int added = library.Families.Count - fittings.Length;
-        int warned = fittings.Count(f => f.Ready && f.Warnings.Length > 0);
-        int check = fittings.Count(f => !f.Ready);
+        int hand = fittings.Count(f => !f.Matched);
         return $"{fittings.Length:N0} families of fittings with {fittings.Sum(f => f.Sizes):N0} sizes are saved on this computer, {library.Updated:g}." +
             (library.LeftOut.Count > 0 ? $" {library.LeftOut.Count:N0} left out. Check Left out to see why, or to include them." : "") +
-            (warned > 0 ? $" {warned:N0} have a warning and can still be used." : "") +
-            (check > 0 ? $" {check:N0} need a type or columns." : "") +
+            (hand > 0 ? $" {hand:N0} give no pipe size in their table. You can place them by hand, but Finish cannot choose them." : "") +
             (added > 0 ? $" {added:N0} other parts added." : "") +
             (fittings.Length > 0 ? "\nFamilies by standard: " + string.Join(", ", bodies) + "." : "") + (notice.Length > 0 ? "\n" + notice : "");
     }
@@ -154,25 +153,20 @@ internal sealed class LibraryWindow : Form
         include.Text = other ? "Add selected" : "Include selected";
         includeAll.Text = other ? "Add all shown" : "Include all shown";
         leftOut.Text = $"Left out ({library.LeftOut.Count:N0})";
-        attention.Enabled = !left && !other;
         include.Visible = includeAll.Visible = left || other;
         exclude.Visible = !left;
         families.Columns[4].HeaderText = left ? "Reason" : "Sizes";
         families.Columns[4].FillWeight = left ? 220 : 40;
         families.Columns[0].Visible = !left;
-        families.Columns[5].Visible = !left && !other;
         string? keep = current?.Id;
         filling = true;
         families.Rows.Clear();
         foreach (var f in (other ? library.OtherParts : left ? library.LeftOut : library.Families.Where(f => !f.Other)).Where(f => (other || type.SelectedIndex == 0 || f.Type == (string)type.SelectedItem!) &&
-            (standard.SelectedIndex == 0 || f.Exact == (string)standard.SelectedItem!) && (left || other || !attention.Checked || !f.Ready || f.Warnings.Length > 0)))
+            (standard.SelectedIndex == 0 || f.Exact == (string)standard.SelectedItem!)))
         {
-            int i = families.Rows.Add(f.Status, f.Type, f.Exact, f.Name, left ? f.Reason : f.Sizes, f.Warnings);
+            int i = families.Rows.Add(f.Status, f.Type, f.Exact, f.Name, left ? f.Reason : f.Sizes);
             families.Rows[i].Tag = f;
             families.Rows[i].Cells[3].ToolTipText = f.Library + "\n" + f.Folder;
-            families.Rows[i].Cells[5].ToolTipText = f.Warnings;
-            if (!left && !other && !f.Ready) families.Rows[i].DefaultCellStyle.BackColor = Color.LightGoldenrodYellow;
-            else if (!left && !other && f.Warnings.Length > 0) families.Rows[i].DefaultCellStyle.BackColor = Color.Moccasin;
         }
         var row = families.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => ((Family)r.Tag!).Id == keep) ?? families.Rows.Cast<DataGridViewRow>().FirstOrDefault();
         if (row != null) families.CurrentCell = row.Cells[1];
@@ -188,7 +182,7 @@ internal sealed class LibraryWindow : Form
         filling = true;
         try
         {
-            title.Text = family == null ? "No family in this list." : family.Name + (family.Warnings.Length > 0 ? "\nWarning: " + family.Warnings : "");
+            title.Text = family == null ? "No family in this list." : family.Name;
             editType.Items.Clear();
             foreach (var (_, box) in columns) box.Items.Clear();
             if (family == null) return;
@@ -231,7 +225,7 @@ internal sealed class LibraryWindow : Form
     private void Changed(bool newType)
     {
         if (filling || table == null) return;
-        if (newType && !Columns.Complete(Map(), Type, current!.Name))
+        if (newType && !Columns.Complete(Map(), Type))
         {
             filling = true;
             var map = Columns.Guess(table, Type);

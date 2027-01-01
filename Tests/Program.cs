@@ -119,13 +119,6 @@ internal static class Program
             ("DIN 32676", "Clamp ferrule long", "", "Flange"), ("DIN 11851", "Nutmutter", "", null), ("DIN 11864", "Elbow with flange", "", null), ("DIN 11865", "Reduzierstück konzentrisch", "", "Reducer"),
             ("EN 10253", "EN 10253-2 90 3D", "Fittings and Flanges", ""), ("EN 10253", "Type A", "Flansche:Bogen", "Elbow"), ("DIN 11865", "Bogen Dichtungsfrei", "", "Elbow")
         }) Same(want, Rules.Type(std, name, folder), std + " " + name);
-        foreach (var (std, type, name, want) in new[]
-        {
-            ("EN 1092", "Flange", "Hubbed Threaded Flange Type 13", true), ("EN 1092", "Flange", "Hubbed Socket Welding Flange Type 14", true), ("DIN 11851", "Flange", "Gewindestutzen", false),
-            ("EN 1092", "Flange", "DIN EN 1092-3 Copper alloy", true), ("EN 10253", "Elbow", "Forged elbow", true), ("EN 10253", "Elbow", "Flanged Elbow", true), ("EN 10253", "Tee", "Tee", false), ("EN 1092", "Flange", "Unthreaded", false)
-        }) Same(want, Rules.Unwanted(std, type, name) != null, name);
-        foreach (var (heading, want) in new[] { ("Schedule", true), ("SCH", true), ("Sch. No.", true), ("Schenkel", false), ("Schweißnaht", false) }) Same(want, Rules.IsSchedule(heading), heading);
-        foreach (var (text, want) in new[] { ("5", false), ("STD", false), ("40S", false), ("SCH 80", true), ("80S", true), ("XXS", true), ("160", true), ("60", true), ("30", false) }) Same(want, Rules.HeavySchedule(text), text);
         Console.WriteLine("PASS only the listed standards, types and schedules are accepted, in English and German names.");
     }
 
@@ -151,7 +144,7 @@ internal static class Program
                 {
                     var saved = library.Families.Single(e => e.Name == f.DisplayName);
                     Same(x.Type, saved.Type, saved.Name);
-                    if (!saved.Ready) { weak.Add($"style {s}: {saved.Name} {saved.Map}"); continue; }
+                    if (!saved.Matched) { weak.Add($"style {s}: {saved.Name} {saved.Map}"); continue; }
                     families++;
                     foreach (var (size, r) in Columns.Read(library.Table(saved), saved.Map, saved.Type).Zip(x.Rows))
                     {
@@ -189,7 +182,7 @@ internal static class Program
         Run(library, App(Tree("1")));
         Same("Bogen 90° EN 10253-4|DIN 2605 Elbow|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|Hubbed Threaded Flange Type 13|Parker EN 10253 elbow|Parker elbow|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
         Check(!Fake.Calls.Any(c => c.StartsWith("Bolt") || c == "Fasteners.get_Families"), "Opened Fasteners");
-        Same("1 of 4 sizes: schedule above STD; 1 of 4 sizes: contains \u201cCopper\u201d", library.Families.Single(f => f.Name == "Elbow with schedules").Warnings, "Schedules and materials");
+        Check(library.Families.All(f => f.Ready), "Every saved family can be used");
         Same("Elbow", library.Families.Single(f => f.Name == "WB lang").Type, "Type from folder");
         Console.WriteLine("PASS every standard is saved, and Fasteners are skipped before their size tables are opened.");
 
@@ -222,12 +215,21 @@ internal static class Program
         var sizes = grids.Single(g => g != list);
         list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(r => (string)r.Cells["Family"].Value == "WB lang").Cells[0];
         System.Windows.Forms.Application.DoEvents();
-        Same("Choose columns", (string)list.CurrentRow!.Cells[0].Value, "Status");
+        Same("By hand", (string)list.CurrentRow!.Cells[0].Value, "Status");
         var od = Every(window).OfType<System.Windows.Forms.ComboBox>().Single(b => b.AccessibleName == "Pipe OD");
         od.SelectedItem = od.Items.OfType<Column>().Single(c => c.Key == "X2");
         Same("53", (string)sizes.Rows[0].Cells[1].Value, "Preview");
         Every(window).OfType<System.Windows.Forms.Button>().Single(b => b.Text == "Save correction").PerformClick();
         Same("Ready", (string)list.CurrentRow!.Cells[0].Value, "Saved correction");
+        // The text at the bottom is complete at every size of the window.
+        var summary = Every(window).OfType<System.Windows.Forms.Label>().Single(l => l.AccessibleName == "Summary");
+        foreach (var size in new[] { new System.Drawing.Size(900, 480), new System.Drawing.Size(1120, 640) })
+        {
+            window.ClientSize = size;
+            System.Windows.Forms.Application.DoEvents();
+            var needed = System.Windows.Forms.TextRenderer.MeasureText(summary.Text, summary.Font, new System.Drawing.Size(summary.Width - summary.Padding.Horizontal, 0), System.Windows.Forms.TextFormatFlags.WordBreak);
+            Check(summary.Bottom <= window.ClientSize.Height && summary.Height >= needed.Height && summary.Width <= window.ClientSize.Width && list.Parent!.Height > 200, $"Summary {summary.Bounds} needs {needed} in {window.ClientSize}");
+        }
         LeftOutTest(root + " c", picture);
         list.CurrentCell = list.Rows[0].Cells[0];
         System.Windows.Forms.Application.DoEvents();
@@ -242,7 +244,7 @@ internal static class Program
         Console.WriteLine("PASS the library window shows sizes and saves a column correction.");
     }
 
-    // Every fitting is saved. Differences are only a warning, other parts stay apart, and the user has the last word.
+    // Every fitting is saved and can be used. Other parts stay apart, and the user has the last word.
     private static void LeftOutTest(string root, string? picture)
     {
         var columns = new[] { ("DN", "DN", ""), ("OD", "Outside Diameter", "mm"), ("S", "Schenkel", "mm"), ("NOTE", "Note", "") };
@@ -262,18 +264,17 @@ internal static class Program
             Run(library, app);
             Family Of(string name) => library.Families.Single(f => f.Name == name);
             Same(8, library.Families.Count, "Saved");
-            Check(Of("Bogen 90°").Warnings == "" && Of("Bogen 45°").Status == "Ready", "Folder and description give no warning");
-            Check(Of("Bogen mit Flansch").Warnings.Contains("Flansch") && Of("Bogen mit Flansch").Ready && Of("Forged Tee").Warnings.Contains("Forged"), "Name warnings");
-            Check(Of("Elbow 90°").Standard == "ASME B16.9" && Of("Elbow 90°").Sizes == 3 && Of("Elbow 90°").Warning == "" && Of("Elbow 90°").Warnings.Contains("Copper"), "Other standard: " + Of("Elbow 90°"));
+            Check(Of("Bogen 45°").Status == "Ready", "Ready");
+            Check(library.Families.All(f => f.Matched), "Flanged, forged and copper parts are as good as others");
+            Check(Of("Elbow 90°").Standard == "ASME B16.9" && Of("Elbow 90°").Sizes == 3, "Other standard: " + Of("Elbow 90°"));
             Check(Of("Tee").Standard == "Not given" && Of("Bogen 60°").Ready && Of("Bogen 60°").Exact == "DIN EN 10253-4", "Other sizes and names");
             Check(library.LeftOut.Count == 0 && library.OtherParts.Count == 0, "Other parts are not listed without the option");
-            Check(library.Report.ToString().Contains("Saved: 8, with a warning: 3. Left out: 0."), "Report: " + library.Report);
+            Check(library.Report.ToString().Contains("Saved: 8. Left out: 0."), "Report: " + library.Report);
             Check(!library.Report.ToString().Contains("Bogen"), "No names in the report");
 
-            // A part without a warning always comes first. Others are used only when nothing else fits, and say why.
             var at90 = new Want("Elbow", 60.3, 60.3, 2, 90, false, new[] { "EN 10253-2" }, new[] { new[] { 60d } });
             var found = Matcher.Rank(library, at90);
-            Check(found[0].Family.Name == "Bogen 90°" && found[0].Warning == "", "Order");
+            Check(found[0].Family.Name == "Bogen 90°", "Order");
             library.Exclude(Of("Bogen 90°"));
             library.Exclude(Of("Bogen mit Flansch"));
             found = Matcher.Rank(library, at90);
@@ -296,7 +297,7 @@ internal static class Program
                     for (int i = 0; i < 10; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     using var image = new System.Drawing.Bitmap(window.Width, window.Height);
                     using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(0, 0, 0, 0, image.Size);
-                    image.Save(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(picture)!, "warnings.png"));
+                    image.Save(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(picture)!, "library2.png"));
                 }
                 var left = Every(window).OfType<System.Windows.Forms.CheckBox>().Single(b => b.AccessibleName == "Left out");
                 left.Checked = true;
@@ -364,11 +365,11 @@ internal static class Program
                 IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
                 var sizes = Every(picker).OfType<ListBox>().Single();
                 int fits = sizes.Items.Count;
-                Check(picker.Warning == "" && fits < library.Families.Where(f => f.Type == "Elbow").Sum(f => f.Sizes), "Only sizes that fit");
+                Check(picker.Note == "" && fits < library.Families.Where(f => f.Type == "Elbow").Sum(f => f.Sizes), "Only sizes that fit");
                 Every(picker).OfType<System.Windows.Forms.CheckBox>().Single().Checked = true;
                 Same(library.Families.Where(f => f.Type == "Elbow").Sum(f => f.Sizes), sizes.Items.Count, "Every elbow size");
                 Every(picker).OfType<System.Windows.Forms.TextBox>().Single(t => t.AccessibleName == "Search").Text = "JIS 2312";
-                Check(sizes.Items.Count == 1 && picker.Warning.Contains("does not fit"), "Search");
+                Check(sizes.Items.Count == 1 && picker.Note == "another pipe size", "Search");
             }
             using (var options = new UpdateOptions(true))
             {
@@ -377,6 +378,6 @@ internal static class Program
             }
         }
         finally { foreach (var f in new[] { root, root + " all" }) if (Directory.Exists(f)) Directory.Delete(f, true); }
-        Console.WriteLine("PASS every fitting of every standard is saved, differences give a warning, and other parts stay in a list of their own.");
+        Console.WriteLine("PASS every fitting of every standard is saved, differences do not matter, and other parts stay in a list of their own.");
     }
 }

@@ -1,4 +1,4 @@
-# Routing 2.6.2
+# Routing 2.6.3
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is not needed.
 
@@ -50,8 +50,11 @@ In the Routing window **Tab** and **Shift+Tab** go through the fields and button
 
 1. **Update Content Center** reads your own Content Center and saves every elbow (bend), tee, reducer, flange and gasket of every standard, such as ASME, EN, DIN, ISO, GOST and JIS, with all sizes. The list stays on this computer, in `%LOCALAPPDATA%\InventorRouting\Library-v2`. Routing has no network code and no export. The first update can take long. Later updates read only what changed.
    - Every user runs it once on their own computer, because each Content Center is different.
-   - Nominal sizes in inches, such as 1 1/2, are understood. A family whose columns are not recognised shows **Choose columns** in the Routing Library. Until you choose them, it is not used.
-   - An unusual material, end type or schedule only gives a warning. The family is highlighted and can still be used.
+   - Nominal sizes in inches, such as 1 1/2, are understood.
+   - Nothing is filtered by material, end type, schedule or supplier, and there are no warnings. Every saved family can be used.
+   - Many flanged, threaded and socket parts give only a DN in their table. They are found by DN, and the OD is checked on the part itself before Finish replaces anything.
+   - **By hand** means that the table gives neither a DN nor an OD. Such a part can be placed with **Show every saved size**, but Finish cannot choose it.
+   - A family with free values, such as an elbow with any angle, is made with the default values of Content Center.
    - **Also list other parts** adds valves, caps, couplings, nipples and so on to a separate list, by name only. Fasteners, Cable & Harness and other unrelated folders are never read.
 2. **Routing Library** shows the saved list and lets you correct the columns of a family. **Leave out** and **Left out** remove a fitting and bring it back. **Other parts** shows the separate list. **Add selected** reads the sizes of the parts you need. If one of them is really a fitting, choose its type first. These choices survive later updates.
 3. In Route Start, check **Use Content Center** to place saved fittings directly. Only those of the pipe specification are offered. **Other Content Center part…** places a part that you added. It needs two open circular ends.
@@ -71,7 +74,7 @@ Each route follows one specification. Choose it on the first page of Route Start
 
 When **Replace fittings from Content Center on Finish** is checked, Finish replaces every fabricated Elbow, Tee, Reducer, Flange and Gasket of the route with parts of its specification, and never with parts of another one. It is checked at every start and needs **Update Content Center** once.
 
-- The size comes from the saved list, by outside diameter, then standard, wall, angle and length. Content Center is not searched. Butt-welding fittings come first, and parts with a warning last.
+- The size comes from the saved list, by outside diameter, then standard, wall, angle and length. Content Center is not searched. Butt-welding fittings come first, parts that give only a DN later, and parts with free values last.
 - A flange must have the OD of the pipe. Welding neck flanges come first, then the one with the nearest dimensions. Blind flanges are never used. A gasket takes the DN and the pressure class of its flange. **Check the pressure class** of every flange and gasket. The message lists them. To fix the class, enter it in the pipe specification.
 - Each different size is created once. All parts are then replaced together, and the assemblies are updated at the end.
 - When a Content Center part has another length, the pipe next to it is adjusted and the rest of the route stays in place. A gasket of another thickness moves one of its flanges, and the pipe behind that flange is adjusted. Without such a pipe the part stays fabricated.

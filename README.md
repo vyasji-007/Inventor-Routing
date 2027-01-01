@@ -1,10 +1,17 @@
-# Routing 2.6.2
+# Routing 2.6.3
 
 **Milestone 1** (version 2.6.1, commit `2de57e1`): the first complete version, with the security rules in place.
 
 C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is optional.
 
-[Installation ZIP](Release/Routing%202.6.2.zip) · [SHA-256](Release/Routing%202.6.2.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
+[Installation ZIP](Release/Routing%202.6.3.zip) · [SHA-256](Release/Routing%202.6.3.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
+
+## New in 2.6.3
+
+- Every saved fitting can be used. The warnings and filters for material, end type, schedule and supplier are gone.
+- Fittings that give only a DN in their Content Center table are found by DN. Before, they showed **Choose columns** and were not used.
+- Saved sizes are recognised again without another scan, when the library is opened for the first time.
+- The text at the bottom of the Routing Library is always complete.
 
 ## New in 2.6.2
 

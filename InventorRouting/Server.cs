@@ -366,7 +366,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         if(picker.ShowDialog(palette)!=Forms.DialogResult.OK || picker.Selected is not var (family,row)) return null;
         var member=CenterPicker.Retrieve(app,family.Id,row);
         current.CheckedEdge();
-        palette.DisplayMember(member,picker.Warning);
+        palette.DisplayMember(member,picker.Note);
         return null;
     });
 

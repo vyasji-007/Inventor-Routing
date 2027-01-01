@@ -10,17 +10,18 @@ namespace Routing;
 
 internal sealed record Family(string Id, string Library, string Folder, string Type, string Standard, string Name, string Revision,
     ColumnMap Map, int Sizes, string Table, bool Custom = false, bool ByUser = false,
-    string Reason = "", string Choice = "", int Filter = 0, string Warning = "", string SizeNote = "", string Full = "")
+    string Reason = "", string Choice = "", int Filter = 0, string Full = "")
 {
     // Choice is "in" or "out" when the user decided, and empty when the rules did. Filter is the rule version that read the sizes.
-    // Warning is about the whole family and SizeNote about some of its sizes. Neither keeps the family from being used.
     internal const int Current = 5;
     // The standard as Content Center gives it, such as DIN EN 1092-1. Standard groups the parts of a listed one.
     internal string Exact => string.IsNullOrEmpty(Full) ? Standard : Full;
     internal bool Other => Type == Rules.OtherType;
-    internal string Warnings => string.Join("; ", new[] { Warning, SizeNote }.Where(w => w.Length > 0));
-    internal bool Ready => !Custom && (Other ? Table.Length > 0 : Columns.Complete(Map, Type, Name));
-    internal string Status => Other ? Table.Length > 0 ? "Added" : "Not added" : Custom ? "Needs typed values" : Type.Length == 0 ? "Choose type" : Ready ? Warnings.Length > 0 ? "Warning" : "Ready" : "Choose columns";
+    // Every saved family can be used. Custom ones, such as an elbow with any angle, are made with the default values of Content Center.
+    internal bool Ready => Table.Length > 0 && Type.Length > 0;
+    // Its table gives a pipe size, so Finish can choose it. The others can be placed from the list.
+    internal bool Matched => Ready && !Other && Columns.Complete(Map, Type);
+    internal string Status => Other ? Table.Length > 0 ? "Added" : "Not added" : Type.Length == 0 ? "Choose type" : Matched ? "Ready" : "By hand";
 }
 
 // Every elbow, tee, reducer, flange and gasket of any standard, saved once from the Content Center of this computer.
@@ -28,7 +29,7 @@ internal sealed record Family(string Id, string Library, string Folder, string T
 // Everything stays in the user's local profile. Routing has no network code and no export.
 internal sealed class Library
 {
-    private sealed record Data(int Schema, DateTime Updated, Family[] Families, Family[]? Left = null, bool Others = false);
+    private sealed record Data(int Schema, DateTime Updated, Family[] Families, Family[]? Left = null, bool Others = false, int Guess = 0);
     private const int Schema = 1;
     private readonly string root;
     private Data? data;
@@ -53,6 +54,27 @@ internal sealed class Library
         if (data?.Schema != Schema || data.Families == null || !data.Families.Concat(data.Left ?? Array.Empty<Family>()).All(Sound)) data = null;
         // An earlier build could save other parts. They do not belong here.
         else data = data with { Families = data.Families.Where(f => Rules.Types.Contains(f.Type) || f.Other).ToArray() };
+        if (data != null && data.Guess != Guesses) Recognise();
+    }
+
+    // Raise this when columns are recognised better. Saved sizes are then read again from the saved tables, without Content Center.
+    private const int Guesses = 1;
+    private void Recognise()
+    {
+        try
+        {
+            Family Again(Family f)
+            {
+                if (f.ByUser || f.Other || f.Table.Length == 0) return f;
+                // An earlier version took branches with sealing rings for gaskets.
+                string type = f.Type == "Gasket" && !Rules.Listed(f.Standard) && Rules.AnyType(f.Name, f.Folder, "") is string now ? now : f.Type;
+                try { return f with { Type = type, Map = Guess(Load(f), type) }; }
+                catch (IOException ex) { Trace.WriteLine(ex.Message); return f; }
+            }
+            data = data! with { Families = data!.Families.AsParallel().AsOrdered().Select(Again).ToArray(), Guess = Guesses };
+            Save(data);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.WriteLine(ex.Message); }
     }
 
     // Tables never change under the same name, so each one is read from disk once.
@@ -65,7 +87,7 @@ internal sealed class Library
     // A table name becomes a file name, so only the 32 hex digits that Routing writes itself are accepted.
     private static bool IsName(string table) => table.Length == 32 && table.All(char.IsAsciiHexDigit);
     private static bool Sound(Family? f) => f is { Id: not null, Library: not null, Folder: not null, Type: not null, Standard: not null, Name: not null, Revision: not null,
-        Map: { DN: not null, DN2: not null, OD: not null, OD2: not null, Wall: not null, Schedule: not null }, Table: not null, Reason: not null, Choice: not null, Warning: not null, SizeNote: not null, Full: not null } &&
+        Map: { DN: not null, DN2: not null, OD: not null, OD2: not null, Wall: not null, Schedule: not null }, Table: not null, Reason: not null, Choice: not null, Full: not null } &&
         (f.Table.Length == 0 || IsName(f.Table));
     private static bool Sound(SizeTable t) => t.Columns != null && t.Rows != null && t.Columns.All(c => c is { Key: not null, Heading: not null, Units: not null }) &&
         t.Rows.All(r => r?.Id != null && r.Values?.Length == t.Columns.Length && r.Values.All(v => v != null));
@@ -204,12 +226,11 @@ internal sealed class Library
             if (result != null) done.Add(result);
         }
         if (done.Count == 0 && report.Failed > 0) throw new InvalidOperationException("The sizes of the matching families could not be read, so nothing was saved.");
-        Save(new Data(Schema, DateTime.Now, Sort(done), Sort(left), others));
+        Save(new Data(Schema, DateTime.Now, Sort(done), Sort(left), others, Guesses));
         Clean();
         report.Unwanted = left.Count(f => !f.Other);
         report.Listed = left.Count(f => f.Other);
         report.Saved = done.Count(f => !f.Other);
-        report.Warned = done.Count(f => f.Warnings.Length > 0);
         report.Time = clock.Elapsed;
         Report = report;
     }
@@ -220,13 +241,7 @@ internal sealed class Library
         string name = family.DisplayName ?? "", standard = family.Standard ?? "", organization = family.StandardOrganization ?? "";
         string? listed = Rules.Standard(organization, standard, name, folder, family.Description ?? "");
         string? type = listed != null ? Rules.Type(listed, name, folder) : null;
-        var warnings = new List<string>();
-        if (string.IsNullOrEmpty(type))
-        {
-            string? any = Rules.AnyType(name, folder, family.Description ?? "");
-            if (any != null && listed != null && !Rules.Allowed(listed).Contains(any)) warnings.Add($"{listed} normally has no {any.ToLowerInvariant()}");
-            type = any;
-        }
+        if (string.IsNullOrEmpty(type)) type = Rules.AnyType(name, folder, family.Description ?? "");
         string reason = "";
         if (type == null)
         {
@@ -234,18 +249,12 @@ internal sealed class Library
             if (Rules.OtherPart(name) || listed == null) type = Rules.OtherType;
             else reason = "its name does not say that it is an elbow, tee, reducer, flange or gasket";
         }
-        if (type != Rules.OtherType && Rules.Unwanted(listed ?? "", type ?? "", name + " | " + standard) is string word) warnings.Add($"name or standard contains \u201c{word}\u201d");
-        return new Family(family.ContentIdentifier, library, folder, type ?? Rules.Unclear, listed ?? Rules.Tidy(organization, standard), name, family.RevisionId ?? "", new ColumnMap(), 0, "", family.IsCustom, Reason: reason, Warning: string.Join("; ", warnings), Full: Rules.Tidy(organization, standard));
+        return new Family(family.ContentIdentifier, library, folder, type ?? Rules.Unclear, listed ?? Rules.Tidy(organization, standard), name, family.RevisionId ?? "", new ColumnMap(), 0, "", family.IsCustom, Reason: reason, Full: Rules.Tidy(organization, standard));
     }
 
     private static ColumnMap Guess(SizeTable table, string type) => type == Rules.OtherType ? new ColumnMap() : Columns.Guess(table, type);
 
-    // Counts the sizes that need a look.
-    private static Family Describe(Family family, SizeTable table)
-    {
-        var notes = family.Other ? new List<string>() : table.Rows.Select(r => Rules.SizeWarning(table, r)).OfType<string>().GroupBy(w => w).Select(g => $"{g.Count():N0} of {table.Rows.Length:N0} sizes: {g.Key}").ToList();
-        return family with { Sizes = table.Rows.Length, SizeNote = string.Join("; ", notes) };
-    }
+    private static Family Describe(Family family, SizeTable table) => family with { Sizes = table.Rows.Length };
 
     private static SizeTable ReadTable(Inventor.ContentFamily family)
     {
@@ -299,9 +308,9 @@ internal sealed class Library
 // Counts only, with no family names or sizes.
 internal sealed class ScanReport
 {
-    internal int Looked, Saved, Warned, Unwanted, Failed, Reused, Listed;
+    internal int Looked, Saved, Unwanted, Failed, Reused, Listed;
     internal TimeSpan FindTime, Time;
-    internal string Counts => $"Families looked at: {Looked:N0}. Saved: {Saved:N0}, with a warning: {Warned:N0}. Left out: {Unwanted:N0}. Could not be read: {Failed:N0}.";
+    internal string Counts => $"Families looked at: {Looked:N0}. Saved: {Saved:N0}. Left out: {Unwanted:N0}. Could not be read: {Failed:N0}.";
     public override string ToString()
     {
         static string Text(TimeSpan t) => t.TotalSeconds < 2 ? "a second" : t.TotalMinutes < 1 ? $"{t.TotalSeconds:0} seconds" : $"{t.TotalMinutes:0.#} minutes";

@@ -63,7 +63,7 @@ public sealed partial class Server
         var report = new Report();
         adjusted = report.Adjusted;
         var library = Saved();
-        if (!library.Families.Any(f => f.Ready && !f.Other && spec.Allows(f)))
+        if (!library.Families.Any(f => f.Matched && spec.Allows(f)))
         {
             if (route.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Any(o => Replaceable.Contains(Kind(o))))
                 app.StatusBarText = library.Families.Count == 0 ? "Fittings stay fabricated. Click Update Content Center to save your fittings on this computer." :
@@ -128,7 +128,6 @@ public sealed partial class Server
                 }
                 if (!shape && !used) problem ??= kind is "Flange" or "Gasket" ? "no saved part has ends that fit here" : "the Content Center parts with this OD have another shape";
                 if (used && kind is "Flange" or "Gasket") report.Notes.Add($"{want}: used {choice.Family.Name}. Check the pressure class.");
-                if (used && choice.Warning.Length > 0) report.Notes.Add($"{want}: used {choice.Family.Name} ({choice.Warning})");
                 if (used && kind != "Flange" && choice.Wall is double wall && Math.Abs(wall - want.Wall) > .15)
                     report.Notes.Add($"{want}: wall {wall:0.##} mm instead of {want.Wall:0.##} mm");
             }
@@ -193,7 +192,7 @@ public sealed partial class Server
 
     private static IEnumerable<Candidate> Choices(Candidate[] ranked, string kind)
     {
-        if (kind is not ("Flange" or "Gasket")) return ranked.Take(4);
+        if (kind is not ("Flange" or "Gasket")) return ranked.Take(4).Concat(ranked.Skip(4).GroupBy(c => c.Family.Id).Select(g => g.First()).Take(3));
         // Many flanges share a pipe size. Trying several sizes of one family would only repeat the same answer.
         return ranked.GroupBy(c => c.Family.Id).SelectMany(g => g.Take(2)).Take(8);
     }
