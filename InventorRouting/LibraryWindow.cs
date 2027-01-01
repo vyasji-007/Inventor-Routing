@@ -9,11 +9,13 @@ namespace Routing;
 // Shows what is saved and lets the user correct the type or columns of a family. It reads Content Center only to include a family that was left out.
 internal sealed class LibraryWindow : Form
 {
-    private const string All = "All", None = "(none)", Unlisted = "Not on your list";
+    private const string All = "All", None = "(none)";
     private readonly Library library;
     private readonly ComboBox type = Box(), standard = Box(), editType = Box();
     private readonly CheckBox attention = new() { Text = "Only with a warning", AutoSize = true, Margin = new Padding(12, 6, 3, 3) };
     private readonly CheckBox leftOut = new() { AutoSize = true, Margin = new Padding(12, 6, 3, 3), AccessibleName = "Left out" };
+    // Other parts have a list of their own, so that they never mix with the fittings.
+    private readonly CheckBox others = new() { AutoSize = true, Margin = new Padding(12, 6, 3, 3), AccessibleName = "Other parts" };
     private readonly Button include = new() { Text = "Include selected", AutoSize = true }, includeAll = new() { Text = "Include all shown", AutoSize = true }, exclude = new() { Text = "Leave out", AutoSize = true };
     private readonly Action<IWin32Window, IReadOnlyList<Family>>? reader;
     private readonly DataGridView families = Grid(), sizes = Grid();
@@ -48,7 +50,7 @@ internal sealed class LibraryWindow : Form
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 2), WrapContents = true };
         Label Caption(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(6, 7, 0, 3) };
-        top.Controls.AddRange(new Control[] { Caption("Type"), type, Caption("Standard"), standard, attention, leftOut, include, includeAll, exclude });
+        top.Controls.AddRange(new Control[] { Caption("Type"), type, Caption("Standard"), standard, attention, leftOut, others, include, includeAll, exclude });
         this.notice = notice;
 
         families.Columns.Add("Status", "Status");
@@ -83,17 +85,21 @@ internal sealed class LibraryWindow : Form
         type.Items.Add(All);
         type.Items.AddRange(Rules.Types);
         standard.Items.Add(All);
-        standard.Items.AddRange(Rules.Standards.Append(Unlisted).ToArray());
+        standard.Items.AddRange(library.Families.Concat(library.LeftOut).Concat(library.OtherParts).Select(f => f.Exact).Distinct().OrderBy(s => s).ToArray());
+        standard.DropDownWidth = 320;
         type.SelectedIndex = standard.SelectedIndex = 0;
         type.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Fill());
         standard.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Fill());
         attention.CheckedChanged += (_, _) => Safe.Run(this, () => Fill());
-        leftOut.CheckedChanged += (_, _) => Safe.Run(this, () => Fill());
+        leftOut.CheckedChanged += (_, _) => Safe.Run(this, () => { if (leftOut.Checked) others.Checked = false; Fill(); });
+        others.CheckedChanged += (_, _) => Safe.Run(this, () => { if (others.Checked) leftOut.Checked = false; Fill(); });
         include.Click += (_, _) => Safe.Run(this, () => Include(families.SelectedRows.Cast<DataGridViewRow>()));
         includeAll.Click += (_, _) => Safe.Run(this, () => Include(families.Rows.Cast<DataGridViewRow>()));
         exclude.Click += (_, _) => Safe.Run(this, () => { if (current != null) Try(() => library.Exclude(current)); });
         // After an update the user first sees what is missing when nothing else was saved.
         leftOut.Checked = library.Families.Count == 0 && library.LeftOut.Count > 0;
+        // The selection can change before the current row does. Then this opens the row that was clicked.
+        families.CurrentCellChanged += (_, _) => Safe.Run(this, () => { if (!filling && families.CurrentRow?.Tag is Family f && !ReferenceEquals(f, current)) Open(f); });
         families.SelectionChanged += (_, _) => Safe.Run(this, () => { if (!filling) Open(families.CurrentRow?.Tag as Family); });
         editType.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Changed(true));
         foreach (var (_, box) in columns) box.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Changed(false));
@@ -111,52 +117,62 @@ internal sealed class LibraryWindow : Form
     private void Include(IEnumerable<DataGridViewRow> rows)
     {
         // Only the five kinds may enter the library. The user says which one it is when the name does not.
-        var chosen = rows.Select(r => (Family)r.Tag!).Select(f => f.Type.Length == 0 && f == current ? f with { Type = Type } : f).Where(f => f.Type.Length > 0).ToArray();
+        var chosen = rows.Select(r => (Family)r.Tag!).Select(f => (f.Type.Length == 0 || f.Other) && f == current && Type.Length > 0 ? f with { Type = Type } : f).Where(f => f.Type.Length > 0 && (!f.Other || f.Table.Length == 0)).ToArray();
         if (reader == null) return;
-        if (chosen.Length == 0) { MessageBox.Show(this, "First choose under Type whether this part is an elbow, tee, reducer, flange or gasket. Other parts cannot be added.", Text); return; }
+        if (chosen.Length == 0 && others.Checked) { MessageBox.Show(this, "These parts are already added.", Text); return; }
+        if (chosen.Length == 0) { MessageBox.Show(this, "First choose under Type whether this part is an elbow, tee, reducer, flange or gasket.", Text); return; }
         Try(() =>
         {
             reader(this, chosen);
             if (library.LeftOut.Count == 0) leftOut.Checked = false;
-            if (library.Failures > 0) MessageBox.Show(this, $"{library.Failures} families could not be read and stay left out.", Text);
+            if (library.Failures > 0) MessageBox.Show(this, $"{library.Failures} families could not be read and were not added.", Text);
         });
     }
 
     private string Summary()
     {
-        var missing = Rules.Standards.Where(s => library.Families.All(f => f.Standard != s)).ToArray();
-        int warned = library.Families.Count(f => f.Ready && f.Warnings.Length > 0);
-        int check = library.Families.Count(f => !f.Ready);
-        return $"{library.Families.Count:N0} families and {library.Families.Sum(f => f.Sizes):N0} sizes saved on this computer, {library.Updated:g}." +
+        var fittings = library.Families.Where(f => !f.Other).ToArray();
+        var bodies = fittings.GroupBy(f => Rules.Body(f.Exact, f.Library)).OrderByDescending(g => g.Count()).Select(g => $"{(g.Key.Length > 0 ? g.Key : "other")} {g.Count():N0}");
+        int added = library.Families.Count - fittings.Length;
+        int warned = fittings.Count(f => f.Ready && f.Warnings.Length > 0);
+        int check = fittings.Count(f => !f.Ready);
+        return $"{fittings.Length:N0} families of fittings with {fittings.Sum(f => f.Sizes):N0} sizes are saved on this computer, {library.Updated:g}." +
             (library.LeftOut.Count > 0 ? $" {library.LeftOut.Count:N0} left out. Check Left out to see why, or to include them." : "") +
             (warned > 0 ? $" {warned:N0} have a warning and can still be used." : "") +
             (check > 0 ? $" {check:N0} need a type or columns." : "") +
-            (missing.Length > 0 ? "\nNot found in this Content Center: " + string.Join(", ", missing) + "." : "") + (notice.Length > 0 ? "\n" + notice : "");
+            (added > 0 ? $" {added:N0} other parts added." : "") +
+            (fittings.Length > 0 ? "\nFamilies by standard: " + string.Join(", ", bodies) + "." : "") + (notice.Length > 0 ? "\n" + notice : "");
     }
 
     private void Fill()
     {
         summary.Text = Summary();
-        bool left = leftOut.Checked;
+        bool left = leftOut.Checked, other = others.Checked;
+        others.Text = $"Other parts ({library.OtherParts.Count:N0})";
+        others.Enabled = library.OtherParts.Count > 0;
+        type.Enabled = !other;
+        include.Text = other ? "Add selected" : "Include selected";
+        includeAll.Text = other ? "Add all shown" : "Include all shown";
         leftOut.Text = $"Left out ({library.LeftOut.Count:N0})";
-        attention.Enabled = !left;
-        include.Visible = includeAll.Visible = left;
+        attention.Enabled = !left && !other;
+        include.Visible = includeAll.Visible = left || other;
         exclude.Visible = !left;
         families.Columns[4].HeaderText = left ? "Reason" : "Sizes";
         families.Columns[4].FillWeight = left ? 220 : 40;
-        families.Columns[0].Visible = families.Columns[5].Visible = !left;
+        families.Columns[0].Visible = !left;
+        families.Columns[5].Visible = !left && !other;
         string? keep = current?.Id;
         filling = true;
         families.Rows.Clear();
-        foreach (var f in (left ? library.LeftOut : library.Families).Where(f => (type.SelectedIndex == 0 || f.Type == (string)type.SelectedItem!) &&
-            (standard.SelectedIndex == 0 || f.Standard == (string)standard.SelectedItem! || (string)standard.SelectedItem! == Unlisted && !Rules.Listed(f.Standard)) && (left || !attention.Checked || !f.Ready || f.Warnings.Length > 0)))
+        foreach (var f in (other ? library.OtherParts : left ? library.LeftOut : library.Families.Where(f => !f.Other)).Where(f => (other || type.SelectedIndex == 0 || f.Type == (string)type.SelectedItem!) &&
+            (standard.SelectedIndex == 0 || f.Exact == (string)standard.SelectedItem!) && (left || other || !attention.Checked || !f.Ready || f.Warnings.Length > 0)))
         {
-            int i = families.Rows.Add(f.Status, f.Type, f.Standard, f.Name, left ? f.Reason : f.Sizes, f.Warnings);
+            int i = families.Rows.Add(f.Status, f.Type, f.Exact, f.Name, left ? f.Reason : f.Sizes, f.Warnings);
             families.Rows[i].Tag = f;
             families.Rows[i].Cells[3].ToolTipText = f.Library + "\n" + f.Folder;
             families.Rows[i].Cells[5].ToolTipText = f.Warnings;
-            if (!left && !f.Ready) families.Rows[i].DefaultCellStyle.BackColor = Color.LightGoldenrodYellow;
-            else if (!left && f.Warnings.Length > 0) families.Rows[i].DefaultCellStyle.BackColor = Color.Moccasin;
+            if (!left && !other && !f.Ready) families.Rows[i].DefaultCellStyle.BackColor = Color.LightGoldenrodYellow;
+            else if (!left && !other && f.Warnings.Length > 0) families.Rows[i].DefaultCellStyle.BackColor = Color.Moccasin;
         }
         var row = families.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => ((Family)r.Tag!).Id == keep) ?? families.Rows.Cast<DataGridViewRow>().FirstOrDefault();
         if (row != null) families.CurrentCell = row.Cells[1];
@@ -178,10 +194,12 @@ internal sealed class LibraryWindow : Form
             if (family == null) return;
             if (family.Table.Length == 0)
             {
-                title.Text = $"{family.Name}\nLeft out, because {family.Reason}.";
+                title.Text = family.Other ? family.Name + "\nNot added. If it is a fitting, choose its type before you add it." : $"{family.Name}\nLeft out, because {family.Reason}.";
+                if (family.Other) { editType.Items.AddRange(Rules.Types); return; }
                 if (family.Type.Length == 0) { title.Text += " To add it, choose its type first."; editType.Items.AddRange(Rules.Types); }
                 return;
             }
+            if (family.Other) title.Text += "\nAdded. Use Other Content Center part in the Routing window to place it.";
             try { table = library.Table(family); }
             catch (Exception ex) { title.Text = ex.Message; return; }
             editType.Items.AddRange(Rules.Types);

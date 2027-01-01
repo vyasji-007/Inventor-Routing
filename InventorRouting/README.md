@@ -1,4 +1,4 @@
-# Routing 2.6.1
+# Routing 2.6.2
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is not needed.
 
@@ -48,24 +48,35 @@ In the Routing window **Tab** and **Shift+Tab** go through the fields and button
 
 ## Content Center (optional)
 
-1. Only Tube & Pipe elbows (bends), tees, reducers, flanges and gaskets are ever saved. No option adds other parts. **Update Content Center** saves every elbow, tee, reducer, flange and gasket whose DN and OD match your table on this computer, in `%LOCALAPPDATA%\InventorRouting\Library-v2`. Routing has no network code and no export. Check **Left out** in the Routing Library to see each fitting that was not saved, with the reason. **Include selected** and **Include all shown** save it anyway, after you choose one of the five types if the name does not say it, and **Leave out** does the opposite. These choices survive later updates.
-   - A different standard, material, end type or schedule only gives a warning. The family is highlighted and can still be used.
-   - These fittings are always saved when they follow a listed standard, in any library, even when their sizes are not recognised.
-   - **Save every elbow, tee, reducer, flange and gasket, no matter what** ignores standard, DN, OD and material, and keeps all sizes. Update Content Center asks for it each time and remembers the choice. A large Content Center can take much longer the first time.
-   - Fasteners, Cable & Harness and other unrelated folders are never read. Without that option, JIS, GOST and Parker libraries are read only for listed standards.
-2. In Route Start, check **Use Content Center**. Fittings then come from the saved list. The checkbox is off at every Route Start. **Show every saved size** also lists sizes that do not fit. The Route window shows the warning of the chosen part.
+1. **Update Content Center** reads your own Content Center and saves every elbow (bend), tee, reducer, flange and gasket of every standard, such as ASME, EN, DIN, ISO, GOST and JIS, with all sizes. The list stays on this computer, in `%LOCALAPPDATA%\InventorRouting\Library-v2`. Routing has no network code and no export. The first update can take long. Later updates read only what changed.
+   - Every user runs it once on their own computer, because each Content Center is different.
+   - Nominal sizes in inches, such as 1 1/2, are understood. A family whose columns are not recognised shows **Choose columns** in the Routing Library. Until you choose them, it is not used.
+   - An unusual material, end type or schedule only gives a warning. The family is highlighted and can still be used.
+   - **Also list other parts** adds valves, caps, couplings, nipples and so on to a separate list, by name only. Fasteners, Cable & Harness and other unrelated folders are never read.
+2. **Routing Library** shows the saved list and lets you correct the columns of a family. **Leave out** and **Left out** remove a fitting and bring it back. **Other parts** shows the separate list. **Add selected** reads the sizes of the parts you need. If one of them is really a fitting, choose its type first. These choices survive later updates.
+3. In Route Start, check **Use Content Center** to place saved fittings directly. Only those of the pipe specification are offered. **Other Content Center part…** places a part that you added. It needs two open circular ends.
 
-**Routing Library** shows the saved list and lets you correct the columns of a family.
+## Pipe specifications
+
+Each route follows one specification. Choose it on the first page of Route Start. It is fixed once the route has its first part, and it is stored in the route assembly.
+
+- **Routing table (EN, DIN)** is the earlier list of standards: DIN 11865, EN 10253 and EN 10374 for elbows, tees and reducers, DIN 11864, EN 1092, DIN 32676, EN 1514, DIN 11851 and DIN 11853 for flanges and gaskets, and ISO 2852 for gaskets. Routes from earlier versions use it until you choose another one.
+- **ASME, EN, DIN, ISO, GOST, JIS (all standards)** appear when your Content Center has fittings of that body. A route then takes only parts of that body. DIN EN and BS EN count as EN.
+- **Pipe Specifications** in the ribbon makes your own. Start from one of the above, then check the standards for each kind of part. **Family name contains** narrows a kind to one class or series, such as Class 150 or PN 16. A route remembers the name of its specification, so a saved name cannot change.
+- The note in the Routing window names the kinds that your Content Center does not have for the chosen specification. They stay fabricated.
+- The Straight page lists the pipe sizes of the specification first. Use them, because a fitting only replaces a part with the same outside diameter.
+- Specifications are saved on this computer. A route with a specification that this computer does not have can be opened and continued, and its fittings stay fabricated.
 
 ## Replace fittings on Finish
 
-When **Replace fittings from Content Center on Finish** is checked, Finish replaces every fabricated Elbow, Tee and Reducer of the route. It is checked at every start and needs **Update Content Center** once. Parts with a warning, or of another standard, are used only when no other part is a match, and the message names them.
+When **Replace fittings from Content Center on Finish** is checked, Finish replaces every fabricated Elbow, Tee, Reducer, Flange and Gasket of the route with parts of its specification, and never with parts of another one. It is checked at every start and needs **Update Content Center** once.
 
-- The size comes from the saved list, by standard and OD, then wall, angle and length. Content Center is not searched.
-- Each different size is created once. All fittings are then replaced together, and the assemblies are updated at the end.
-- When a Content Center part has another length, the pipe next to it is adjusted and the rest of the route stays in place. Without such a pipe the fitting stays fabricated.
-- A message lists the fittings that stay fabricated, with the reason, differences in wall thickness, and the time taken.
-- Straights, flanges and gaskets are not replaced. The fabricated files stay in the folder.
+- The size comes from the saved list, by outside diameter, then standard, wall, angle and length. Content Center is not searched. Butt-welding fittings come first, and parts with a warning last.
+- A flange must have the OD of the pipe. Welding neck flanges come first, then the one with the nearest dimensions. Blind flanges are never used. A gasket takes the DN and the pressure class of its flange. **Check the pressure class** of every flange and gasket. The message lists them. To fix the class, enter it in the pipe specification.
+- Each different size is created once. All parts are then replaced together, and the assemblies are updated at the end.
+- When a Content Center part has another length, the pipe next to it is adjusted and the rest of the route stays in place. A gasket of another thickness moves one of its flanges, and the pipe behind that flange is adjusted. Without such a pipe the part stays fabricated.
+- A message lists the parts that stay fabricated, with the reason, differences in wall thickness, and the time taken.
+- Straights and olets are not replaced. The fabricated files stay in the folder.
 - For an older route, use Continue Route and then Finish.
 
 ## Other commands
@@ -86,7 +97,7 @@ Continue Route and Insert Inline need a route that is placed once, directly in t
 
 ## What was checked
 
-Straight, Elbow, Reducer and Tee were placed in Inventor 2026, and editing a Tee, double-click and the keyboard were used there. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket, the Content Center option, olets, pipe diameters, pausing for other commands, and turning an Elbow still need a check in Inventor.
+Straight, Elbow, Reducer and Tee were placed in Inventor 2026, and editing a Tee, double-click and the keyboard were used there. Pipe specifications, other parts, and the replacement of flanges and gaskets are new and were checked offline only. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket, the Content Center option, olets, pipe diameters, pausing for other commands, and turning an Elbow still need a check in Inventor.
 
 ## Build and install
 

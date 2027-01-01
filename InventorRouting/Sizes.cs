@@ -50,21 +50,32 @@ internal static class Sizes
         new(1150, 1168),
         new(1200, 1219),
     };
+    // Outside diameters of the same DN in ASME, JIS, GOST and older DIN and ISO tables. They only help to recognise a column.
+    private static readonly Dictionary<int, double[]> Elsewhere = new()
+    {
+        [6] = new double[] { 10d, 10.5 }, [8] = new double[] { 13.8 }, [10] = new double[] { 14, 17.3 }, [15] = new double[] { 18, 20, 21.7 }, [20] = new double[] { 25, 26.8, 27.2 }, [25] = new double[] { 30, 32, 33.5, 34 }, [32] = new double[] { 38, 42.7 },
+        [40] = new double[] { 44.5, 45, 48, 48.6 }, [50] = new double[] { 57, 60, 60.5 }, [65] = new double[] { 75.5, 76, 76.3 }, [80] = new double[] { 88.5, 89, 89.1 }, [100] = new double[] { 108, 114 }, [125] = new double[] { 133, 139.8, 140 },
+        [150] = new double[] { 159, 165, 165.2, 168 }, [200] = new double[] { 216.3, 219 }, [250] = new double[] { 267.4 }, [300] = new double[] { 318.5, 325 }, [350] = new double[] { 368, 377 }, [400] = new double[] { 419, 426 }, [450] = new double[] { 457.2, 480 },
+        [500] = new double[] { 530d }, [550] = new double[] { 558.8 }, [600] = new double[] { 609.6, 630 }, [650] = new double[] { 660.4 }, [700] = new double[] { 711.2, 720 }, [800] = new double[] { 812.8, 820 }, [850] = new double[] { 863.6 }, [900] = new double[] { 914.4, 920 },
+        [950] = new double[] { 965.2 }, [1000] = new double[] { 1020d }, [1050] = new double[] { 1066.8 }, [1100] = new double[] { 1117.6 }, [1150] = new double[] { 1168.4 }, [1200] = new double[] { 1219.2, 1220 }
+    };
+    // Nominal pipe sizes in inches that are not 25 mm for each inch.
+    private static readonly Dictionary<double, int> Inches = new()
+    { [.125] = 6, [.25] = 8, [.375] = 10, [.5] = 15, [.75] = 20, [1] = 25, [1.25] = 32, [1.5] = 40, [2] = 50, [2.5] = 65, [3] = 80, [3.5] = 90, [4] = 100, [5] = 125, [6] = 150 };
+    internal static int? Nominal(double inch) => Inches.TryGetValue(inch, out int dn) ? dn : inch >= 8 && inch == Math.Floor(inch) && byDN.ContainsKey((int)inch * 25) ? (int)inch * 25 : null;
     // Tube sizes used by the inch and ISO series of the hygienic standards.
     private static readonly double[] Series = { 12, 12.7, 17.2, 19.05, 25, 25.4, 38, 38.1, 40, 50.8, 51, 63.5, 70, 76.2, 101.6, 152.4 };
     private static readonly Dictionary<int, Pipe> byDN = All.ToDictionary(p => p.DN);
     private const double Tolerance = .16;
 
     internal static bool IsDN(int dn) => byDN.ContainsKey(dn);
-    internal static bool Fits(int dn, double od) => byDN.TryGetValue(dn, out var pipe) && pipe.OD.Any(d => Math.Abs(d - od) <= Tolerance);
-    internal static bool Known(double od) => All.Any(p => p.OD.Any(d => Math.Abs(d - od) <= Tolerance)) || Series.Any(d => Math.Abs(d - od) <= Tolerance);
-    // The rule for saving a size: a known DN with the OD that belongs to it. Gaskets often list only the DN.
-    internal static bool Matches(FittingSize size, bool named, string type) => size.OD is double od ?
-        named ? size.DN is int dn && Fits(dn, od) : Known(od) : type == "Gasket" && named && size.DN != null;
+    internal static bool Fits(int dn, double od) => byDN.TryGetValue(dn, out var pipe) && pipe.OD.Concat(Elsewhere.GetValueOrDefault(dn, Array.Empty<double>())).Any(d => Math.Abs(d - od) <= Tolerance);
+    // Without a DN beside it, a small round number can be any length. So only the larger sizes of other tables count here.
+    internal static bool Known(double od) => All.Any(p => p.DN >= 50 ? Fits(p.DN, od) : p.OD.Any(d => Math.Abs(d - od) <= Tolerance)) || Series.Any(d => Math.Abs(d - od) <= Tolerance);
     // Only when a single DN has this OD.
     internal static int? DN(double od)
     {
-        var found = All.Where(p => Fits(p.DN, od)).ToArray();
+        var found = All.Where(p => p.OD.Any(d => Math.Abs(d - od) <= Tolerance)).ToArray();
         return found.Length == 1 ? found[0].DN : null;
     }
     internal static double? Number(string? text) =>

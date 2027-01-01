@@ -9,14 +9,14 @@ namespace Routing;
 // Asks what to save before Content Center is read.
 internal sealed class UpdateOptions : Form
 {
-    private readonly CheckBox all = new() { Text = "Save every elbow, tee, reducer, flange and gasket, no matter what", AutoSize = true, Margin = new Padding(3, 12, 3, 3), UseMnemonic = false };
-    internal bool Everything => all.Checked;
+    private readonly CheckBox other = new() { Text = "Also list other parts, such as valves, caps, couplings and nipples", AutoSize = true, Margin = new Padding(3, 12, 3, 3), UseMnemonic = false };
+    internal bool Others => other.Checked;
 
-    internal UpdateOptions(bool everything)
+    internal UpdateOptions(bool others)
     {
         Text = "Update Content Center";
         Font = new Font("Segoe UI", 10);
-        ClientSize = new System.Drawing.Size(560, 250);
+        ClientSize = new System.Drawing.Size(560, 270);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = MaximizeBox = ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
@@ -24,9 +24,9 @@ internal sealed class UpdateOptions : Form
         var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 12, 14, 4) };
         body.Controls.AddRange(new Control[]
         {
-            Note("Saves elbows, tees, reducers, flanges and gaskets only: those of your standards, and others whose DN and OD match your table."),
-            all,
-            Note("With this option, their standard, DN, OD and material do not matter. Differences are shown as warnings. Other parts are never saved. A large Content Center can take much longer the first time.")
+            Note("Saves every elbow, tee, reducer, flange and gasket of all standards in your Content Center, with all sizes. The first time can take long. Later updates read only what changed."),
+            other,
+            Note("Other parts are kept in a separate list in Routing Library. Add the ones you need there. They never replace a fitting.")
         });
         var update = new Button { Text = "Update", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -36,7 +36,7 @@ internal sealed class UpdateOptions : Form
         Controls.Add(actions);
         AcceptButton = update;
         CancelButton = cancel;
-        all.Checked = everything;
+        other.Checked = others;
     }
 }
 

@@ -27,6 +27,14 @@ internal sealed class RoutePanel : RoutingWindow
     private readonly CheckBox center = new() { Text = "Use Content Center", AccessibleName = "Use Content Center" };
     private readonly CheckBox swap = new() { Text = "Replace fittings from Content Center on Finish", AccessibleName = "Replace on Finish", Checked = true };
     internal bool ReplaceOnFinish => swap.Checked;
+    private readonly Button otherPart;
+    private readonly Label specLabel;
+    private readonly ComboBox spec = List("Pipe specification");
+    private Library? saved;
+    private bool locked;
+    // The standards that this route may use. It is fixed once the route has its first part.
+    internal PipeSpec Specification => spec.SelectedItem as PipeSpec ?? Specifications.Standard;
+    internal bool SpecificationLocked => locked;
     private TextBox? lastField;
 
     private Step step;
@@ -98,6 +106,12 @@ internal sealed class RoutePanel : RoutingWindow
         routeName = new TextBox { AccessibleName = "Route name", PlaceholderText = "Auto (Route-001)", MaxLength = 100 };
         Controls.Add(routeName);
 
+        specLabel = Caption("Specification");
+        Controls.Add(spec);
+        spec.Items.Add(Specifications.Standard);
+        spec.SelectedIndex = 0;
+        spec.SelectedIndexChanged += (_, _) => Safe.Run(this, () => { if (!filling && step is Step.Start or Step.Next) About(); });
+
         // Tab order follows the order below.
         sizeLabel = Caption("Size");
         Controls.Add(sizes);
@@ -143,6 +157,7 @@ internal sealed class RoutePanel : RoutingWindow
 
         foreach (Kind k in Enum.GetValues<Kind>()) kinds.Add(k, Action(k.ToString(), () => Choose(k)));
         undo = Action("Undo", () => UndoRequested?.Invoke());
+        otherPart = Action("Other Content Center part…", () => { Note = ""; CenterRequested?.Invoke(Rules.OtherType); });
         Controls.Add(center);
         Controls.Add(swap);
         back = Action("Back", () =>
@@ -188,6 +203,35 @@ internal sealed class RoutePanel : RoutingWindow
             Activate();
             ActiveControl?.Focus();
         });
+    }
+
+    internal void Offer(PipeSpec[] choices, PipeSpec chosen, bool locked, Library library)
+    {
+        saved = library;
+        filling = true;
+        spec.Items.Clear();
+        spec.Items.AddRange(choices.Any(c => c.Name == chosen.Name) ? choices : choices.Append(chosen).ToArray());
+        spec.SelectedItem = spec.Items.Cast<PipeSpec>().First(c => c.Name == chosen.Name);
+        filling = false;
+        LockSpecification(locked);
+        About();
+    }
+    internal void LockSpecification(bool value) { locked = value; spec.Enabled = !value; }
+
+    // Says what the specification can replace, before the route is made.
+    private void About()
+    {
+        note.ForeColor = Accent;
+        note.Text = "";
+        if (saved == null) return;
+        otherPart.Enabled = port?.CanCreate == true && saved.Families.Any(f => f.Other);
+        var missing = Specifications.Missing(saved, Specification);
+        bool gone = locked && Specification is { Company: true, Lines.Length: 0 };
+        if (gone || missing.Length == Rules.Types.Length && saved.Families.Count > 0) note.ForeColor = Color.Firebrick;
+        note.Text = gone ? "This specification is not on this computer. Fittings of the route stay fabricated." :
+            missing.Length == 0 ? "Fittings are replaced from this specification only." :
+            missing.Length == Rules.Types.Length ? "Nothing is saved for this specification, so fittings stay fabricated." :
+            "Not in your Content Center for this specification: " + string.Join(", ", missing).ToLowerInvariant() + ". These stay fabricated.";
     }
 
     private Button[] Ports(string name, Action<int> pick) => Enumerable.Range(1, 3).Select(n =>
@@ -240,6 +284,8 @@ internal sealed class RoutePanel : RoutingWindow
                 Put(message, 16, 328, 44); y += 48;
                 bottom = y;
                 Input(routeLabel, routeName, 125); y += 4;
+                Input(specLabel, spec, 125); y += 4;
+                Put(note, 16, 328, 70); y += 74;
                 Row((back, 16, 130), (primary, 155, 189));
                 Row((cancel, 249, 95));
                 back.Text = "Flip direction";
@@ -253,6 +299,9 @@ internal sealed class RoutePanel : RoutingWindow
                 Row((kinds[Kind.Tee], 16, 79), (kinds[Kind.Flange], 99, 79), (kinds[Kind.Gasket], 182, 79), (kinds[Kind.Olet], 265, 79));
                 Put(center, 16, 220, 28, 2); Put(undo, 238, 106, 34); y += 44;
                 if (Continuing) { Put(swap, 16, 328, 28); y += 34; }
+                Put(otherPart, 16, 328, 32); y += 40;
+                Input(specLabel, spec, 125); y += 4;
+                Put(note, 16, 328, 70); y += 74;
                 if (Continuing) Row((finish, 153, 91), (cancel, 249, 95)); else Row((back, 16, 106), (cancel, 249, 95));
                 back.Text = "Back";
                 Text = "Routing — " + (Continuing ? "Free end" : "First component");
@@ -307,7 +356,7 @@ internal sealed class RoutePanel : RoutingWindow
                 break;
         }
         foreach (var control in new Control[] { message, note, routeLabel, routeName, sizeLabel, sizes, left, right, connectLabel, continueLabel, shortRadius, longRadius, rollLabel, roll, rotate,
-                memberName, inletLabel, inlets, exitLabel, exits, undo, center, swap, back, primary, finish, cancel }
+                memberName, inletLabel, inlets, exitLabel, exits, undo, center, swap, otherPart, specLabel, spec, back, primary, finish, cancel }
             .Concat(connect).Concat(proceed).Concat(angles).Concat(kinds.Values).Concat(fields.Values.SelectMany(f => new Control[] { f.Label, f.Box })))
             control.Visible = used.Contains(control);
         OrderTabs(used.Concat(new[] { parameter }), primary, back, finish, cancel, parameter);
@@ -324,6 +373,7 @@ internal sealed class RoutePanel : RoutingWindow
         if (step == Step.Fitting) Begin();
         if (step == Step.Member) BeginMember();
         filling = false;
+        if (step is Step.Start or Step.Next) About();
         if (step == Step.Fitting) Offer();
         else if (step == Step.Member) RefreshExits();
         else
@@ -390,8 +440,16 @@ internal sealed class RoutePanel : RoutingWindow
         Kind.Flange => Table.Flanges(OD, faceFirst ? port!.Joint ?? new Joint(OD, ID) : null),
         Kind.Gasket => Table.Gaskets(OD, ID, port!.Joint),
         Kind.Olet => Table.Olets(Host!.Start.OD!.Value * 10, Host.Start.ID!.Value * 10),
-        _ => Table.Pipes(OD, ID)
+        _ => Pipes()
     };
+
+    // The pipe sizes of the chosen standards come before those of the dimension table.
+    private Option[] Pipes()
+    {
+        var table = Table.Pipes(OD, ID);
+        if (saved == null || Specification.Body == PipeSpec.Table) return table;
+        return table.Take(1).Concat(Specifications.Pipes(saved, Specification)).Concat(table.Skip(1)).ToArray();
+    }
 
     // Fill the list with the rows that fit the connected end and start from the first one.
     private void Offer()
@@ -543,7 +601,7 @@ internal sealed class RoutePanel : RoutingWindow
         if (step == Step.Member) { UpdateMember(); return; }
         if (step != Step.Fitting) return;
         string? error = null;
-        try { Preview = Build(); if (kind is not (Kind.Straight or Kind.Olet)) Preview.Standard = Selected?.Row.Standard ?? ""; }
+        try { Preview = Build(); if (kind is not (Kind.Straight or Kind.Olet)) Preview.Standard = Selected?.Row.Standard is string s && Specification.Names(s) ? s : ""; }
         catch (ArgumentException ex) { Preview = null; error = ex.Message; }
         primary.Enabled = Preview != null;
 

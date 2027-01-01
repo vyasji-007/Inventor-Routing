@@ -5,12 +5,13 @@ using System.Text.RegularExpressions;
 
 namespace Routing;
 
-// The only parts that Routing ever saves: Tube & Pipe elbows, tees, reducers, flanges and gaskets. No option changes this.
-// Also the standards it prefers. Any other standard gets a warning.
-// To change them, edit these lists and rebuild.
+// Recognises Tube & Pipe elbows, tees, reducers, flanges and gaskets of any standard. Other parts are only kept in a list of their own.
+// The standards below belong to the dimension table of Routing. They are the built-in specification "Routing table".
 internal static class Rules
 {
     internal static readonly string[] Types = { "Elbow", "Tee", "Reducer", "Flange", "Gasket" };
+    // Parts that are no fitting. The user adds them one by one and they never replace a fitting.
+    internal const string OtherType = "Other part";
     private static readonly string[] Fittings = { "DIN 11865", "EN 10253", "EN 10374" };
     private static readonly string[] Connections = { "DIN 11864", "EN 1092", "DIN 32676", "EN 1514", "DIN 11851", "DIN 11853", "ISO 2852" };
     private static readonly string[] GasketsOnly = { "EN 1514", "ISO 2852" };
@@ -21,7 +22,7 @@ internal static class Rules
     private static Regex Rule(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex Designation = Rule(@"(?<![A-Za-z])((?:DIN|EN|ISO|BS)(?:[\s_\-./]*(?:DIN|EN|ISO|BS))*)[\s_\-./]*(\d{4,5})(?!\d)");
     private static readonly Regex Bare = Rule(@"^\s*(\d{4,5})(?!\d)");
-    private static readonly Regex Body = Rule(@"(?<![A-Za-z])(?:DIN|EN|ISO)(?![A-Za-z])");
+    private static readonly Regex Euro = Rule(@"(?<![A-Za-z])(?:DIN|EN|ISO)(?![A-Za-z])");
 
     private static string? Listed(string bodies, string number)
     {
@@ -39,7 +40,7 @@ internal static class Rules
     {
         if ((Find(standard) ?? Find(name) ?? Number(standard) ?? Number(name)) is string direct) return direct;
         var bare = Bare.Match(standard);
-        if (bare.Success && Body.IsMatch(organization)) return Listed(organization, bare.Groups[1].Value);
+        if (bare.Success && Euro.IsMatch(organization)) return Listed(organization, bare.Groups[1].Value);
         // The folder decides only when the family itself names no other standard.
         return Regex.IsMatch(standard, @"\d{3}") || Designation.IsMatch(name) ? null : Find(folder) ?? Find(description);
     }
@@ -77,26 +78,69 @@ internal static class Rules
     // For families that follow another standard, and for listed ones whose name says something unexpected.
     internal static string? AnyType(string name, string folder, string description) => Kind(name, Types) ??
         (Other.IsMatch(name) ? null : folder.Split(':', '/', '\\').Reverse().Select(f => Kind(f, Types)).FirstOrDefault(t => t != null) ?? Kind(description, Types));
+    private static readonly Regex Shape = Rule(@"(?<![A-Za-z])(?:y[\s\-]?bends?|street|twin|double|side outlet|cross(?:es)?)(?![A-Za-z])"), Reduced = Rule(@"reduc|reduzier");
+    // Parts that share a word with a fitting but have another shape. They can be placed by hand and never replace a fitting.
+    internal static bool Unusual(string type, string name) => type is "Elbow" or "Tee" && Shape.IsMatch(name) || type == "Elbow" && Reduced.IsMatch(name) || type == "Flange" && Blind.IsMatch(name);
     // The name says that it is a pipe, cap, nut or another part.
     internal static bool OtherPart(string name) => Kind(name, Types) == null && Other.IsMatch(name);
     internal static bool Listed(string standard) => Standards.Contains(standard);
     internal static string[] Allowed(string standard) => GasketsOnly.Contains(standard) ? new[] { "Gasket" } :
         Fittings.Contains(standard) ? new[] { "Elbow", "Tee", "Reducer" } : new[] { "Flange", "Gasket" };
 
-    private static readonly Regex Supplier = Rule(@"(?<![A-Za-z])(?:JIS|GOST|PARKER)(?![A-Za-z])");
+    // The body behind a standard. A European standard stays EN when a national body publishes it.
+    internal static readonly string[] Bodies = { "ASME", "EN", "DIN", "ISO", "GOST", "JIS", "GB", "BS", "AS", "KS" };
+    private static readonly (string Body, Regex Words)[] BodyWords =
+    {
+        ("ASME", Rule(@"(?<![A-Za-z])(?:ASME|ANSI|ASTM|MSS|API|AWWA)(?![A-Za-z])")), ("GOST", Rule(@"(?<![A-Za-z])GOST(?![A-Za-z])|ГОСТ")), ("JIS", Rule(@"(?<![A-Za-z])JIS(?![A-Za-z])")),
+        ("EN", Rule(@"(?<![A-Za-z])EN(?![A-Za-z])")), ("ISO", Rule(@"(?<![A-Za-z])ISO(?![A-Za-z])")), ("DIN", Rule(@"(?<![A-Za-z])DIN(?![A-Za-z])")),
+        ("GB", Rule(@"(?<![A-Za-z])(?:GB|JB|HG|SH)(?![A-Za-z])")), ("BS", Rule(@"(?<![A-Za-z])BS(?![A-Za-z])")), ("KS", Rule(@"(?<![A-Za-z])KS(?![A-Za-z])")), ("AS", Rule(@"(?<![A-Za-z])AS(?![A-Za-z])"))
+    };
+    internal static string Body(string standard, string library = "")
+    {
+        string found = BodyWords.FirstOrDefault(b => b.Words.IsMatch(standard)).Body ?? "";
+        if (found.Length > 0) return found;
+        // One library can hold several bodies, such as JIS and GB. Then its name does not tell.
+        var named = BodyWords.Where(b => b.Words.IsMatch(library)).Select(b => b.Body).ToArray();
+        return named.Length == 1 ? named[0] : "";
+    }
+    private static readonly Regex Ansi = Rule(@"^\s*(?:ANSI\s*/\s*ASME|ASME\s*/\s*ANSI|ANSI)(?![A-Za-z])\s*");
+    private static readonly Regex Spaces = Rule(@"\s+");
+    // The same standard is written in several ways. One that gives only a number takes the name of its organization.
+    internal static string Tidy(string organization, string standard)
+    {
+        string text = Spaces.Replace(standard.Trim(), " ");
+        if (text.Length == 0) return "Not given";
+        if (Body(text).Length == 0 && Body(organization).Length > 0) text = organization.Trim() + " " + text;
+        return Ansi.Replace(text, "ASME ");
+    }
+
+    // DIN EN 10253-2 and EN 10253 are the same standard, with and without its part.
+    internal static bool Same(string exact, string listed) => Find(exact) is string found && (listed == found || listed.StartsWith(found + "-", StringComparison.Ordinal));
+
+    // Butt-welding fittings fit a route of plain pipe. Threaded and socket fittings of other standards have other ends.
+    private static readonly Regex ButtWelded = Rule(@"B\s?16\.(?:9|28)(?!\d)|BPE|SP-43|(?<!\d)(?:10253|11865|10374|11852|2605|2615|2616|2617|5251|3419|12459|13401|17374|17375|17376|17378|17380|30753|2311|2312|2313)(?!\d)");
+    internal static bool Welded(string standard) => ButtWelded.IsMatch(standard);
+    private static readonly Regex Blind = Rule(@"(?<![A-Za-z])(?:blind|blank|spectacle|reducing|orifice)(?![A-Za-z])|blindflansch"), Neck = Rule(@"weld(?:ing|ed)?[\s\-]*neck|butt[\s\-]*weld|vorschwei|(?<![A-Za-z])WN(?![A-Za-z])");
+    internal static bool NeckFlange(string name) => Neck.IsMatch(name);
+
+    private static readonly Regex Class = Rule(@"(?<![A-Za-z])(?:class|cl\.?|PN)\s*(\d+)(?!\d)|(?<![A-Za-z\d])(\d+)\s*(?:LB|K)(?![A-Za-z])");
+    // The pressure class in a name, such as 150 or 16. A gasket takes the class of its flange.
+    internal static string Rating(string name) => Class.Match(name) is { Success: true } m ? m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value : "";
+
+    private static readonly Regex Supplier = Rule(@"(?<![A-Za-z])PARKER(?![A-Za-z])");
     private static readonly Regex Material = Rule(@"brass|copper|bronze|messing|kupfer|rotguss|(?<![A-Za-z])Cu(?:Zn|Sn|Al|Ni|[\s\-]?DHP)|(?<!\d)1092-3(?!\d)");
-    private static readonly Regex Ends = Rule(@"(?<!un)thread|(?<![A-Za-z])screwed|(?<![A-Za-z])NPT(?![A-Za-z])|socket|gewinde|(?<![A-Za-z])muffe");
+    private static readonly Regex Ends = Rule(@"(?<!un)thread|(?<![A-Za-z])screwed|(?<![A-Za-z])NPT(?![A-Za-z])|socket|gewinde|(?<![A-Za-z])muffe|(?<![A-Za-z])flared|solder");
     private static readonly Regex Forged = Rule(@"(?<![A-Za-z])forged|geschmiedet");
     private static readonly Regex Flanged = Rule(@"(?<![A-Za-z])flanged|flansch");
 
-    internal static bool SkipLibrary(string library) => Supplier.IsMatch(library);
+    internal const string Heavier = "schedule above STD";
     // What is unusual about one size, or null.
     internal static string? SizeWarning(SizeTable table, SizeRow row)
     {
         for (int i = 0; i < row.Values.Length; i++)
         {
             string text = row.Values[i];
-            if ((IsSchedule(table.Columns[i].Heading) || IsSchedule(table.Columns[i].Key)) && HeavySchedule(text)) return "schedule above STD";
+            if ((IsSchedule(table.Columns[i].Heading) || IsSchedule(table.Columns[i].Key)) && HeavySchedule(text)) return Heavier;
             var word = Supplier.Match(text);
             if (!word.Success) word = Material.Match(text);
             if (word.Success) return $"contains \u201c{word.Value}\u201d";
@@ -110,14 +154,13 @@ internal static class Rules
     {
         var rules = new List<Regex> { Supplier, Material };
         if (!Screwed.Contains(standard)) rules.Add(Ends);
-        if (type is "Elbow" or "Tee" or "Reducer") rules.Add(Forged);
-        if (type == "Elbow") rules.Add(Flanged);
+        if (type is "Elbow" or "Tee" or "Reducer") { rules.Add(Forged); rules.Add(Flanged); }
         return rules.Select(r => r.Match(text)).FirstOrDefault(m => m.Success)?.Value;
     }
 
     // Schedules run from 5 up to STD. Heavier ones get a warning.
     private static readonly Regex Heavy = Rule(@"^\s*(?:SCH(?:EDULE)?\.?\s*)?(?:60|80S?|100|120|140|160|XS|XXS|XH|XXH)\s*$");
-    private static readonly Regex ScheduleName = Rule(@"^\W*sch(?:ed(?:ule)?)?(?![A-Za-z])");
+    private static readonly Regex ScheduleName = Rule(@"^\W*sch(?:ed(?:ule)?)?(?![A-Za-z])|^\s*SN\s*$");
     // Not Schenkel, Schweissnaht and other words that start the same way.
     internal static bool IsSchedule(string heading) => ScheduleName.IsMatch(heading);
     internal static bool HeavySchedule(string text) => Heavy.IsMatch(text);

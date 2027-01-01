@@ -1,10 +1,17 @@
-# Routing 2.6.1
+# Routing 2.6.2
 
 **Milestone 1** (version 2.6.1, commit `2de57e1`): the first complete version, with the security rules in place.
 
 C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is optional.
 
-[Installation ZIP](Release/Routing%202.6.1.zip) · [SHA-256](Release/Routing%202.6.1.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
+[Installation ZIP](Release/Routing%202.6.2.zip) · [SHA-256](Release/Routing%202.6.2.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
+
+## New in 2.6.2
+
+- **Update Content Center** saves every elbow, tee, reducer, flange and gasket of every standard in your Content Center. Inch sizes are understood.
+- **Pipe Specifications:** each route uses one specification, such as ASME, EN, DIN, ISO, GOST or JIS, or your company's own choice of standards and classes. Only parts of that specification are offered and used.
+- **Finish** also replaces flanges and gaskets.
+- **Other parts**, such as valves and caps, have a list of their own and never mix with the fittings.
 
 ## New in 2.6.1
 

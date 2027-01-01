@@ -22,7 +22,7 @@ internal sealed class CenterPicker : Form
             // Without recognised columns, the table's own values tell the sizes apart.
             string main = size.DN != null ? "DN " + size.DN : size.OD != null ? "OD " + N(size.OD) : values;
             return main + two + (size.Wall != null ? $"  ·  Wall {N(size.Wall)}" : "") + (size.Schedule.Length > 0 ? "  ·  Sch " + size.Schedule : "") +
-                $"  ·  {family.Standard}  ·  {family.Name}" + (warning.Length > 0 ? "  ·  ⚠ " + warning : "");
+                $"  ·  {family.Exact}  ·  {family.Name}" + (warning.Length > 0 ? "  ·  ⚠ " + warning : "");
         }
         public override string ToString() => text;
     }
@@ -44,10 +44,10 @@ internal sealed class CenterPicker : Form
     internal string Warning => (list.SelectedItem as Line)?.Warning ?? "";
     internal int Count => lines.Count(l => l.Fits);
 
-    internal CenterPicker(Library library, string type, double od, Joint? joint, string? family = null)
+    internal CenterPicker(Library library, string type, double od, Joint? joint, string? family = null, PipeSpec? spec = null)
     {
         (this.library, this.type, this.family) = (library, type, family);
-        Text = "Content Center — " + type;
+        Text = "Content Center — " + type + (spec == null || type == Rules.OtherType ? "" : " — " + spec.Name);
         Font = new Font("Segoe UI", 10);
         ClientSize = new Size(760, 460);
         MinimumSize = new Size(560, 340);
@@ -55,12 +55,12 @@ internal sealed class CenterPicker : Form
         ShowInTaskbar = MinimizeBox = false;
         // At a flange face the pipe size comes from the flange, not from the face.
         pipe = joint == null ? od : joint.PipeOD;
-        Read(f => family != null ? f.Id == family : f.Ready && f.Type == type);
+        Read(f => family != null ? f.Id == family : f.Ready && f.Type == type && (f.Other || spec?.Allows(f) != false));
         complete = family != null;
-        every.Visible = family == null;
+        every.Visible = family == null && type != Rules.OtherType;
         every.CheckedChanged += (_, _) => Safe.Run(this, () =>
         {
-            if (!complete) Read(f => !f.Ready && f.Type == type);
+            if (!complete) Read(f => !f.Ready && f.Type == type && spec?.Allows(f) != false);
             complete = true;
             Standards();
             Fill();
@@ -93,7 +93,7 @@ internal sealed class CenterPicker : Form
             {
                 bool first = pipe is double a && size.OD is double x && Math.Abs(a - x) <= .06, second = pipe is double b && size.OD2 is double y && Math.Abs(b - y) <= .06;
                 bool gasket = f.Type == "Gasket" && size.OD == null && size.DN is int n && dns.Contains(n);
-                bool fits = family != null || f.Ready && (pipe == null || first || second || gasket);
+                bool fits = family != null || f.Ready && (pipe == null || f.Other || first || second || gasket);
                 var notes = new[] { f.Warning, Rules.SizeWarning(table, row) ?? "", fits ? "" : size.OD == null ? "OD is not known" : "OD does not fit" };
                 lines.Add(new Line(f, size, !first && second, fits, string.Join("; ", notes.Where(w => w.Length > 0)), string.Join(" / ", row.Values.Where(v => v.Length > 0).Take(3))));
             }
@@ -107,7 +107,7 @@ internal sealed class CenterPicker : Form
         string? keep = standard.SelectedItem as string;
         standard.Items.Clear();
         standard.Items.Add("All standards");
-        standard.Items.AddRange(Listed.Select(l => l.Family.Standard).Distinct().OrderBy(s => s).ToArray());
+        standard.Items.AddRange(Listed.Select(l => l.Family.Exact).Distinct().OrderBy(s => s).ToArray());
         standard.SelectedIndex = Math.Max(0, keep == null ? 0 : standard.Items.IndexOf(keep));
         filling = false;
     }
@@ -115,13 +115,13 @@ internal sealed class CenterPicker : Form
     private void Fill()
     {
         string[] words = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var found = Listed.Where(l => (standard.SelectedIndex == 0 || l.Family.Standard == (string)standard.SelectedItem!) && words.All(w => l.ToString().Contains(w, StringComparison.CurrentCultureIgnoreCase)))
+        var found = Listed.Where(l => (standard.SelectedIndex == 0 || l.Family.Exact == (string)standard.SelectedItem!) && words.All(w => l.ToString().Contains(w, StringComparison.CurrentCultureIgnoreCase)))
             .OrderBy(l => !l.Fits).ThenBy(l => l.Turned).ThenBy(l => l.Warning.Length > 0).ThenBy(l => l.Family.Standard).ThenBy(l => l.Size.DN2).ToArray();
         list.BeginUpdate();
         list.Items.Clear();
         list.Items.AddRange(found.Take(Limit).ToArray());
         list.EndUpdate();
-        caption.Text = found.Length > Limit ? $"First {Limit:N0} of {found.Length:N0} sizes. Use Search to find others." : family != null ? "All sizes of this family" :
+        caption.Text = found.Length > Limit ? $"First {Limit:N0} of {found.Length:N0} sizes. Use Search to find others." : family != null ? "All sizes of this family" : type == Rules.OtherType ? "Other parts that you added in Routing Library" :
             every.Checked ? "Every saved size. Sizes that fit come first." : Count > 0 ? $"Saved sizes that fit OD {pipe:0.###} mm" : "No saved size fits this end. Check Show every saved size to choose one anyway.";
         if (list.Items.Count > 0) list.SelectedIndex = 0; else { place.Enabled = false; warning.Text = ""; }
     }

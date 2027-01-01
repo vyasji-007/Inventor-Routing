@@ -25,7 +25,7 @@ internal static class RouteTest
     private static ComboBox Sizes(RoutePanel p) => Find<ComboBox>(p, "Size");
     private static string Box(RoutePanel p, string name) => Find<TextBox>(p, name).Text;
     internal static Label NoteOf(RoutePanel p) => (Label)typeof(RoutePanel).GetField("note", Any)!.GetValue(p)!;
-    internal static void Shot(RoutePanel p, string folder, string name)
+    internal static void Shot(Form p, string folder, string name)
     {
         if (folder.Length == 0) return;
         p.Location = default;

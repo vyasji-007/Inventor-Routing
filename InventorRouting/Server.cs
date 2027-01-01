@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Inventor;
 using Path = System.IO.Path;
@@ -39,18 +40,20 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private Library? library;
     private Library Saved() => library ??= new Library();
-    private ButtonDefinition updateCenter=null!,showLibrary=null!;
+    private ButtonDefinition updateCenter=null!,showLibrary=null!,specifications=null!;
+    private Specifications? specs;
+    private Specifications Specs() => specs ??= new Specifications();
 
     private void UpdateCenter(NameValueMap context) => WhileIdle(()=>
     {
         var saved=Saved();
-        bool everything;
-        using(var options=new UpdateOptions(saved.Everything))
+        bool others;
+        using(var options=new UpdateOptions(saved.Others))
         {
             if(options.ShowDialog(this)!=Forms.DialogResult.OK) return;
-            everything=options.Everything;
+            others=options.Others;
         }
-        using(var window=new UpdateWindow(saved.Update(app,everything)))
+        using(var window=new UpdateWindow(saved.Update(app,others)))
         {
             var result=window.ShowDialog(this);
             if(window.Error!=null) throw window.Error;
@@ -61,8 +64,15 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
 
     private void ShowLibrary(NameValueMap context) => WhileIdle(()=>
     {
-        if(Saved().Families.Count+Saved().LeftOut.Count==0) throw new InvalidOperationException("Nothing is saved from Content Center yet. Click Update Content Center first. Fabricated fittings do not need it.");
+        if(Saved().Families.Count+Saved().LeftOut.Count+Saved().OtherParts.Count==0) throw new InvalidOperationException("Nothing is saved from Content Center yet. Click Update Content Center first. Fabricated fittings do not need it.");
         ShowSaved("");
+    });
+
+    private void ShowSpecifications(NameValueMap context) => WhileIdle(()=>
+    {
+        if(!Saved().Families.Any(f=>!f.Other)) throw new InvalidOperationException("A pipe specification is made from the standards in your Content Center. Click Update Content Center first.");
+        using var window=new SpecificationWindow(Saved(),Specs());
+        window.ShowDialog(this);
     });
 
     private void ShowSaved(string notice)
@@ -93,10 +103,12 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         command = Button("Route Start","Start",
             "Start from a pipe end and add fabricated pipe, elbows, reducers, tees, flanges and gaskets.");
         command.OnExecute += Start;
-        updateCenter=Button("Update Content Center","UpdateCenter","Optional. Save the elbows, tees, reducers, flanges and gaskets of your Content Center on this computer.");
+        updateCenter=Button("Update Content Center","UpdateCenter","Optional. Save the elbows, tees, reducers, flanges and gaskets of every standard in your Content Center on this computer.");
         updateCenter.OnExecute+=UpdateCenter;
         showLibrary=Button("Routing Library","Library","Optional. See the saved Content Center fittings and correct their columns.");
         showLibrary.OnExecute+=ShowLibrary;
+        specifications=Button("Pipe Specifications","Specification","Optional. Choose which Content Center standards each company specification uses. A route follows one specification.");
+        specifications.OnExecute+=ShowSpecifications;
         RegisterEditors();
         ribbonEvents = app.UserInterfaceManager.UserInterfaceEvents;
         ribbonEvents.OnResetRibbonInterface += ResetRibbon;
@@ -119,7 +131,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         foreach (RibbonPanel item in tab.RibbonPanels)
             if (item.InternalName == PanelName) { group = item; break; }
         group ??= tab.RibbonPanels.Add("Routing",PanelName,Client);
-        foreach(var button in new[]{command,continueRoute,addOlet,editPart,insertInline,reroute,updateCenter,showLibrary})
+        foreach(var button in new[]{command,continueRoute,addOlet,editPart,insertInline,reroute,updateCenter,showLibrary,specifications})
         {
             bool present=false;
             foreach(CommandControl item in group.CommandControls)
@@ -147,6 +159,8 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             BeginInteraction(existing!=null);
             if (interaction==null) return;
             panel = new RoutePanel(new Expressions(doc));
+            string named=run?.Document is AssemblyDocument opened ? RouteInfo.Specification(opened) : "";
+            panel.Offer(Specs().All(Saved()),named.Length>0 ? Specs().Named(named) : run!=null ? Specifications.Standard : Specs().Last,named.Length>0,Saved());
             panel.FinishRequested+=CompleteRoute;
             panel.FlipRequested += Flip;
             panel.PreviewChanged += Resume;
@@ -321,7 +335,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         if(problem.Length==0 && panel.ReplaceOnFinish && !run.Pending && run.Document!=null && app.ActiveDocument is AssemblyDocument top)
             try
             {
-                if(ReplaceOnFinish(top,run.Document,out var pipes))
+                if(ReplaceOnFinish(top,run.Document,panel.Specification,out var pipes))
                 {
                     run.Replaced();
                     run.Update(true);
@@ -348,7 +362,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             palette.Note="Nothing is saved from Content Center yet. Finish, then click Update Content Center, or clear the checkbox.";
             return null;
         }
-        using var picker=new CenterPicker(saved,kind,current.OD!.Value*10,current.Joint);
+        using var picker=new CenterPicker(saved,kind,current.OD!.Value*10,current.Joint,null,palette.Specification);
         if(picker.ShowDialog(palette)!=Forms.DialogResult.OK || picker.Selected is not var (family,row)) return null;
         var member=CenterPicker.Retrieve(app,family.Id,row);
         current.CheckedEdge();
@@ -365,6 +379,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             run.Dispose();
             run=null;
             palette.ResetName();
+            palette.LockSpecification(false);
             app.StatusBarText="Route removed. Saved files retained. Choose a new name or leave it blank.";
         }
         return prior;
@@ -398,11 +413,25 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             {
                 var next=place(created);
                 run=created;
+                Specify(palette);
                 return next;
             }
             catch { created.Dispose(); throw; }
         }
-        return place(run);
+        var placed=place(run);
+        Specify(palette);
+        return placed;
+    }
+
+    // The first part fixes the specification of the route.
+    private void Specify(RoutePanel palette)
+    {
+        if(palette.SpecificationLocked || run?.Document is not AssemblyDocument route) return;
+        RouteInfo.Specify(route,palette.Specification.Name);
+        palette.LockSpecification(true);
+        // The choice for the next route is a convenience. The route itself already has it.
+        try { Specs().Use(palette.Specification); }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.WriteLine(ex.Message); }
     }
 
     private void WithAssembly(Connection? expected,Func<AssemblyDocument,Connection,RoutePanel,Connection?> action)

@@ -68,6 +68,20 @@ internal static class RouteInfo
 
     internal static void MarkAssembly(AssemblyDocument doc) =>
         doc.AttributeSets.Add(Tag).Add("Version",ValueTypeEnum.kIntegerType,1);
+
+    // The pipe specification of a route, by name. Routes from before version 2.9 have none.
+    internal static string Specification(AssemblyDocument doc)
+    {
+        var sets=doc.AttributeSets;
+        if(!Marked(sets)) return "";
+        var set=sets[Tag];
+        return set.NameIsUsed["Specification"] ? (string)set["Specification"].Value : "";
+    }
+    // It is written once and then stays with the route.
+    internal static void Specify(AssemblyDocument doc,string name)
+    {
+        if(Specification(doc).Length==0) doc.AttributeSets[Tag].Add("Specification",ValueTypeEnum.kStringType,name);
+    }
 }
 
 // The route's coordinate system coincides with the parent while the run is being built.

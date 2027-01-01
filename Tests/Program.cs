@@ -90,6 +90,7 @@ internal static class Program
                 ScanTest(root + " b", args.FirstOrDefault());
                 ContinueTest.Run(folder);
                 ReplaceTest.Swaps();
+                SpecificationTest.Run(root + " s", folder ?? "");
             }
             if (half is null or "edit") { EditTest.Ports(); EditTest.Keyboard(); EditTest.Dialog(folder ?? ""); }
             if (half is null or "security") SecurityTest.Run();
@@ -186,12 +187,11 @@ internal static class Program
         var library = new Library(root);
         Fake.Calls.Clear();
         Run(library, App(Tree("1")));
-        Same("Bogen 90° EN 10253-4|DIN 2605 Elbow|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|Hubbed Threaded Flange Type 13|Parker EN 10253 elbow|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
-        foreach (var name in new[] { "Parker elbow" }) Check(!Fake.Calls.Contains(name + ".get_TableRows"), "Opened " + name);
+        Same("Bogen 90° EN 10253-4|DIN 2605 Elbow|DIN EN 1092-1 Welding Neck Flange Type 11|Elbow with schedules|Hubbed Threaded Flange Type 13|Parker EN 10253 elbow|Parker elbow|WB lang", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Saved");
         Check(!Fake.Calls.Any(c => c.StartsWith("Bolt") || c == "Fasteners.get_Families"), "Opened Fasteners");
         Same("1 of 4 sizes: schedule above STD; 1 of 4 sizes: contains \u201cCopper\u201d", library.Families.Single(f => f.Name == "Elbow with schedules").Warnings, "Schedules and materials");
         Same("Elbow", library.Families.Single(f => f.Name == "WB lang").Type, "Type from folder");
-        Console.WriteLine("PASS supplier libraries and Fasteners are skipped before their size tables are opened.");
+        Console.WriteLine("PASS every standard is saved, and Fasteners are skipped before their size tables are opened.");
 
         // A correction survives a second update, and unchanged families are not read again.
         var odd1 = library.Families.Single(f => f.Name == "WB lang");
@@ -201,12 +201,12 @@ internal static class Program
         Run(library, App(Tree("2")));
         Same("X3", library.Families.Single(f => f.Name == "WB lang").Map.OD, "Correction");
         Check(!Fake.Calls.Contains("WB lang.get_TableRows") && Fake.Calls.Contains("Bogen 90° EN 10253-4.get_TableRows"), "Reuse");
-        Same(7, Directory.GetFiles(System.IO.Path.Combine(root, "Tables")).Length, "Old tables removed");
+        Same(8, Directory.GetFiles(System.IO.Path.Combine(root, "Tables")).Length, "Old tables removed");
         // Stopping, or a Content Center without the standards, keeps the saved library.
         using (var half = library.Update(App(Tree("3"))).GetEnumerator()) for (int i = 0; i < 8; i++) half.MoveNext();
         try { Run(library, App(Node("Top", "", Array.Empty<ContentFamily>()))); Check(false, "Empty library accepted"); } catch (InvalidOperationException) { }
         library = new Library(root);
-        Same(7, library.Families.Count, "Library kept");
+        Same(8, library.Families.Count, "Library kept");
         foreach (var f in library.Families) library.Table(f);
         Console.WriteLine("PASS corrections survive updates, unchanged families are not read again, and a stopped update keeps the old library.");
 
@@ -242,7 +242,7 @@ internal static class Program
         Console.WriteLine("PASS the library window shows sizes and saves a column correction.");
     }
 
-    // DN and OD decide what is saved. Everything else is only a warning, and the user has the last word.
+    // Every fitting is saved. Differences are only a warning, other parts stay apart, and the user has the last word.
     private static void LeftOutTest(string root, string? picture)
     {
         var columns = new[] { ("DN", "DN", ""), ("OD", "Outside Diameter", "mm"), ("S", "Schenkel", "mm"), ("NOTE", "Note", "") };
@@ -261,24 +261,23 @@ internal static class Program
             var library = new Library(root);
             Run(library, app);
             Family Of(string name) => library.Families.Single(f => f.Name == name);
-            Same(7, library.Families.Count, "Saved");
+            Same(8, library.Families.Count, "Saved");
             Check(Of("Bogen 90°").Warnings == "" && Of("Bogen 45°").Status == "Ready", "Folder and description give no warning");
             Check(Of("Bogen mit Flansch").Warnings.Contains("Flansch") && Of("Bogen mit Flansch").Ready && Of("Forged Tee").Warnings.Contains("Forged"), "Name warnings");
-            Check(Of("Elbow 90°").Standard == "ASME B16.9" && Of("Elbow 90°").Sizes == 2 && Of("Elbow 90°").Warnings.Contains("not on your list") && Of("Elbow 90°").Warnings.Contains("Copper"), "Other standard: " + Of("Elbow 90°"));
-            Check(Of("Tee").Warnings.Contains("no standard") && Of("Bogen 60°").Warnings.Contains("no DN and OD"), "More warnings");
-            Family Left(string name) => library.LeftOut.Single(f => f.Name == name);
-            Check(library.LeftOut.Count == 2 && Left("Bogen 30°").Reason.Contains("DN and OD") && Left("Kappe").Reason.Contains("another part"), "Left out");
-            Check(library.Report.ToString().Contains("Saved: 7, with a warning: 5. Left out: 2."), "Report: " + library.Report);
+            Check(Of("Elbow 90°").Standard == "ASME B16.9" && Of("Elbow 90°").Sizes == 3 && Of("Elbow 90°").Warning == "" && Of("Elbow 90°").Warnings.Contains("Copper"), "Other standard: " + Of("Elbow 90°"));
+            Check(Of("Tee").Standard == "Not given" && Of("Bogen 60°").Ready && Of("Bogen 60°").Exact == "DIN EN 10253-4", "Other sizes and names");
+            Check(library.LeftOut.Count == 0 && library.OtherParts.Count == 0, "Other parts are not listed without the option");
+            Check(library.Report.ToString().Contains("Saved: 8, with a warning: 3. Left out: 0."), "Report: " + library.Report);
             Check(!library.Report.ToString().Contains("Bogen"), "No names in the report");
 
             // A part without a warning always comes first. Others are used only when nothing else fits, and say why.
             var at90 = new Want("Elbow", 60.3, 60.3, 2, 90, false, new[] { "EN 10253-2" }, new[] { new[] { 60d } });
             var found = Matcher.Rank(library, at90);
-            Check(found[0].Family.Name == "Bogen 90°" && found[0].Warning == "" && found.Skip(1).All(c => c.Warning.Length > 0), "Order");
+            Check(found[0].Family.Name == "Bogen 90°" && found[0].Warning == "", "Order");
             library.Exclude(Of("Bogen 90°"));
             library.Exclude(Of("Bogen mit Flansch"));
             found = Matcher.Rank(library, at90);
-            Check(found.Length > 0 && found[0].Family.Name == "Elbow 90°" && found[0].Warning.Contains("not on your list"), "Second choice");
+            Check(found.Length > 0 && found[0].Family.Name == "Elbow 90°", "Second choice");
 
             void Include(IWin32Window owner, IReadOnlyList<Family> chosen)
             {
@@ -290,7 +289,7 @@ internal static class Program
                 System.Windows.Forms.Application.DoEvents();
                 IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
                 var list = Every(window).OfType<DataGridView>().Single(g => g.Columns.Contains("Family"));
-                Same(5, list.Rows.Count, "Rows");
+                Same(6, list.Rows.Count, "Rows");
                 if (picture != null)
                 {
                     window.Location = new System.Drawing.Point(0, 0);
@@ -301,87 +300,83 @@ internal static class Program
                 }
                 var left = Every(window).OfType<System.Windows.Forms.CheckBox>().Single(b => b.AccessibleName == "Left out");
                 left.Checked = true;
-                Same(4, list.Rows.Count, "Left out rows");
+                Same(2, list.Rows.Count, "Left out rows");
                 Every(window).OfType<System.Windows.Forms.Button>().Single(b => b.Text == "Include all shown").PerformClick();
-                Check(library.LeftOut.Single().Name == "Kappe" && library.Families.All(f => f.Type.Length > 0), "Include all takes only the five kinds");
-                Every(window).OfType<System.Windows.Forms.ComboBox>().Single(b => b.AccessibleName == "Type" && b.Items.Count == 5).SelectedItem = "Reducer";
-                Every(window).OfType<System.Windows.Forms.Button>().Single(b => b.Text == "Include selected").PerformClick();
-                Check(library.LeftOut.Count == 0 && !left.Checked && Of("Kappe").Type == "Reducer", "Include with a type");
+                Check(library.LeftOut.Count == 0 && !left.Checked && library.Families.Count == 8, "Include");
             }
             library = new Library(root);
-            Same(9, library.Families.Count, "Included families are saved");
-            Run(library, app);
-            Same("Reducer", Of("Kappe").Type, "The chosen type survives an update");
-            library.Exclude(Of("Kappe"));
+            Same(8, library.Families.Count, "Included families are saved");
+            library.Exclude(Of("Forged Tee"));
             Fake.Calls.Clear();
             Run(library, app);
-            Same("Kappe", library.LeftOut.Single().Name, "The choices survive an update");
-            Check(library.Families.Count == 8 && !Fake.Calls.Any(c => c.EndsWith("get_TableRows")), "Unchanged families are not read again");
+            Same("Forged Tee", library.LeftOut.Single().Name, "The choices survive an update");
+            Check(library.Families.Count == 7 && !Fake.Calls.Any(c => c.EndsWith("get_TableRows")), "Unchanged families are not read again");
 
-            // The option takes every size of the five kinds, and never any other part, folder or unknown name.
+            // With the option, other parts are listed by name only. Fasteners and cables stay out.
             var bolt = Family("M8", "ISO", "ISO 4014", new[] { ("L", "Length", "mm") }, new[] { new[] { "20" } }, "Inventor JIS");
+            var valve = Family("Ball valve", "", "", columns, rows);
             var code = Family("WB 7", "", "", columns, rows);
-            var elbow = Family("Bend 45", "JIS", "JIS B 2312", columns, wrong, "Inventor JIS");
             var conduit = Family("Conduit elbow", "", "", columns, rows);
-            var full = Node("Top", "", Array.Empty<ContentFamily>(), Node("All", "All", all), Node("Fasteners", "Fasteners", new[] { bolt }), Node("Tube & Pipe", "Tube & Pipe", new[] { bolt, code, elbow }), Node("Cable & Harness", "Cable & Harness", new[] { conduit }));
+            var full = Node("Top", "", Array.Empty<ContentFamily>(), Node("All", "All", all), Node("Fasteners", "Fasteners", new[] { bolt }), Node("Tube & Pipe", "Tube & Pipe", new[] { code, valve }), Node("Cable & Harness", "Cable & Harness", new[] { conduit }));
             ((Fake)(object)center).Values["get_TreeViewTopNode"] = () => full;
-            library = new Library(root + " all");
-            Run(library, app);
-            Check(!library.Everything && library.Families.All(f => f.Name is not ("Pipe" or "M8")) && Of("Elbow 90°").Sizes == 2, "Normal mode");
-            library.Exclude(Of("Forged Tee"));
+            all = all.Concat(new[] { valve, code }).ToArray();
+            Fake.Calls.Clear();
             foreach (var _ in library.Update(app, true)) { }
-            library = new Library(root + " all");
-            Same("Bend 45|Bogen 30°|Bogen 45°|Bogen 60°|Bogen 90°|Bogen mit Flansch|Elbow 90°|Forged Tee|Tee", string.Join("|", library.Families.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Everything");
-            Check(library.Everything && library.Families.All(f => Rules.Types.Contains(f.Type)) && Of("Elbow 90°").Sizes == 3, "Only the five kinds");
-            Same("Kappe|M8|WB 7", string.Join("|", library.LeftOut.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)), "Not recognised");
+            library = new Library(root);
+            string Names(IEnumerable<Family> list) => string.Join("|", list.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal));
+            Same("Ball valve|Kappe|Pipe|WB 7", Names(library.OtherParts), "Other parts");
+            Check(library.Others && library.Families.Count == 7 && library.LeftOut.Count == 1 && !Fake.Calls.Any(c => c.EndsWith("get_TableRows")), "Listed by name only");
+            using (var window = new LibraryWindow(library, "", Include))
+            {
+                window.Show();
+                System.Windows.Forms.Application.DoEvents();
+                IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
+                var list = Every(window).OfType<DataGridView>().Single(g => g.Columns.Contains("Family"));
+                Every(window).OfType<System.Windows.Forms.CheckBox>().Single(b => b.AccessibleName == "Other parts").Checked = true;
+                Same(4, list.Rows.Count, "Other rows");
+                void Add(string name, string? type)
+                {
+                    list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(r => ((Family)r.Tag!).Name == name).Cells[1];
+                    System.Windows.Forms.Application.DoEvents();
+                    if (type != null) Every(window).OfType<System.Windows.Forms.ComboBox>().Single(b => b.AccessibleName == "Type" && b.Items.Count == 5).SelectedItem = type;
+                    Every(window).OfType<System.Windows.Forms.Button>().Single(b => b.Text == "Add selected").PerformClick();
+                }
+                Add("Ball valve", null);
+                Check(Of("Ball valve") is { Other: true, Ready: true, Sizes: 2 }, "Added as another part");
+                Add("WB 7", "Elbow");
+                Check(Of("WB 7").Type == "Elbow" && library.OtherParts.Count == 3, "Added as a fitting: " + Names(library.OtherParts) + " " + Of("WB 7"));
+                if (picture != null) RouteTest.Shot(window, System.IO.Path.GetDirectoryName(picture)!, "other");
+            }
+            Run(library, app);
+            library = new Library(root);
+            Check(Of("Ball valve").Other && Of("WB 7").Type == "Elbow" && Names(library.OtherParts) == "Ball valve", "Added parts stay, also without the option");
+            Check(Matcher.Rank(library, at90).All(c => !c.Family.Other), "Another part never replaces a fitting");
+            using (var picker = new CenterPicker(library, Rules.OtherType, 60.3, null))
+            {
+                picker.Show();
+                IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
+                Same(2, Every(picker).OfType<ListBox>().Single().Items.Count, "Sizes of the valve");
+                Same("Ball valve", picker.Selected!.Value.Family.Name, "Valve");
+            }
             using (var picker = new CenterPicker(library, "Elbow", 60.3, null))
             {
                 picker.Show();
                 IEnumerable<Control> Every(Control c) => c.Controls.Cast<Control>().SelectMany(x => Every(x).Prepend(x));
                 var sizes = Every(picker).OfType<ListBox>().Single();
-                Check(picker.Selected!.Value.Family.Name.StartsWith("Bogen") && picker.Warning == "" && sizes.Items.Cast<object>().Any(x => x.ToString()!.Contains("not on your list")), "Picker");
                 int fits = sizes.Items.Count;
-                Check(fits < library.Families.Sum(f => f.Sizes), "Only sizes that fit");
+                Check(picker.Warning == "" && fits < library.Families.Where(f => f.Type == "Elbow").Sum(f => f.Sizes), "Only sizes that fit");
                 Every(picker).OfType<System.Windows.Forms.CheckBox>().Single().Checked = true;
                 Same(library.Families.Where(f => f.Type == "Elbow").Sum(f => f.Sizes), sizes.Items.Count, "Every elbow size");
-                Every(picker).OfType<System.Windows.Forms.TextBox>().Single(t => t.AccessibleName == "Search").Text = "bend 2312";
-                Check(sizes.Items.Count == 1 && picker.Warning.Contains("not on your list"), "Search");
-                Every(picker).OfType<System.Windows.Forms.TextBox>().Single(t => t.AccessibleName == "Search").Text = "";
-                if (picture != null)
-                {
-                    sizes.SelectedIndex = fits - 1;
-                    picker.Location = new System.Drawing.Point(0, 0);
-                    for (int i = 0; i < 10; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(50); }
-                    using var image = new System.Drawing.Bitmap(picker.Width, picker.Height);
-                    using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(0, 0, 0, 0, image.Size);
-                    image.Save(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(picture)!, "picker.png"));
-                }
+                Every(picker).OfType<System.Windows.Forms.TextBox>().Single(t => t.AccessibleName == "Search").Text = "JIS 2312";
+                Check(sizes.Items.Count == 1 && picker.Warning.Contains("does not fit"), "Search");
             }
-            using (var options = new UpdateOptions(library.Everything))
+            using (var options = new UpdateOptions(true))
             {
-                Check(options.Everything, "The option is remembered");
-                if (picture != null)
-                {
-                    options.Show();
-                    options.Location = new System.Drawing.Point(0, 0);
-                    for (int i = 0; i < 10; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(50); }
-                    using var image = new System.Drawing.Bitmap(options.Width, options.Height);
-                    using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(0, 0, 0, 0, image.Size);
-                    image.Save(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(picture)!, "options.png"));
-                }
+                Check(options.Others, "The option is remembered");
+                if (picture != null) { options.Show(); RouteTest.Shot(options, System.IO.Path.GetDirectoryName(picture)!, "options"); }
             }
-            // Without the option, the extra parts go away again and nothing is read twice.
-            Fake.Calls.Clear();
-            Run(library, app);
-            Check(!library.Everything && library.Families.All(f => f.Name is not ("Pipe" or "M8")) && Of("Elbow 90°").Sizes == 2 && library.LeftOut.Count == 2, "Back to normal: " + library.Report);
-            Check(!Fake.Calls.Any(c => c.EndsWith("get_TableRows")), "Read again");
-
-            // A library from an earlier build can hold other parts. They disappear at once.
-            var stored = System.IO.Path.Combine(root + " all", "Families.json");
-            File.WriteAllText(stored, File.ReadAllText(stored).Replace("\"Type\":\"Tee\"", "\"Type\":\"\""));
-            Check(new Library(root + " all").Families.All(f => f.Type == "Elbow"), "Old parts removed");
         }
         finally { foreach (var f in new[] { root, root + " all" }) if (Directory.Exists(f)) Directory.Delete(f, true); }
-        Console.WriteLine("PASS DN and OD decide what is saved, other differences give a warning, Finish prefers parts without one, and only the five kinds are ever saved.");
+        Console.WriteLine("PASS every fitting of every standard is saved, differences give a warning, and other parts stay in a list of their own.");
     }
 }

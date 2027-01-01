@@ -9,9 +9,9 @@ namespace Routing;
 // What a fabricated fitting needs from Content Center. Millimetres and degrees.
 // OD2 belongs to the smaller end of a reducer or to the branch of a tee.
 // Each group of sizes lists the ways a table can give the same dimension.
-internal sealed record Want(string Type, double OD, double OD2, double Wall, double Angle, bool Eccentric, string[] Standards, double[][] Sizes)
+internal sealed record Want(string Type, double OD, double OD2, double Wall, double Angle, bool Eccentric, string[] Standards, double[][] Sizes, string Rating = "")
 {
-    internal string Key => string.Join("|", new[] { Type, Eccentric ? "E" : "", string.Join(",", Standards) }
+    internal string Key => string.Join("|", new[] { Type, Eccentric ? "E" : "", Rating, string.Join(",", Standards) }
         .Concat(new[] { OD, OD2, Wall, Angle }.Concat(Sizes.SelectMany(g => g)).Select(v => v.ToString("0.##", CultureInfo.InvariantCulture))));
     private static string N(double v) => v.ToString("0.##", CultureInfo.CurrentCulture);
     public override string ToString() => $"{Type} OD {N(OD)}{(Math.Abs(OD - OD2) > .1 ? " / " + N(OD2) : "")}{(Type == "Elbow" ? $", {N(Angle)}°" : "")}{(Standards.Length > 0 ? ", " + string.Join(" or ", Standards) : "")}";
@@ -33,34 +33,49 @@ internal static class Matcher
         return found.Length == 1 ? found[0] : null;
     }
 
-    internal static Candidate[] Rank(Library library, Want want)
+    internal static Candidate[] Rank(Library library, Want want, PipeSpec? spec = null)
     {
-        var result = new List<(Candidate Item, int Level, double Part, double Wall, int Angle, int Size)>();
-        foreach (var family in library.Families.Where(f => f.Ready && f.Type == want.Type))
+        var result = new List<(Candidate Item, int Level, double Part, double Wall, int Angle, double Size)>();
+        bool table = spec == null || spec.Body == PipeSpec.Table, joint = want.Type is "Flange" or "Gasket";
+        // Gaskets often give only the DN.
+        var dns = Sizes.All.Where(p => Sizes.Fits(p.DN, want.OD)).Select(p => p.DN).ToArray();
+        foreach (var family in library.Families.Where(f => f.Ready && f.Type == want.Type && spec?.Allows(f) != false && !Rules.Unusual(f.Type, f.Name)))
         {
             // Another standard or a warning is only a second choice. It never comes before a part without one.
             bool same = want.Standards.Length == 0 || want.Standards.Any(s => s.StartsWith(family.Standard, StringComparison.Ordinal));
             if (want.Type == "Reducer" && (want.Eccentric ? Even : Off).IsMatch(family.Name)) continue;
             double? named = want.Type == "Elbow" ? AngleOf(family.Name) : null;
             if (named is double a && Math.Abs(a - want.Angle) > .1) continue;
-            SizeTable table;
-            try { table = library.Table(family); }
+            SizeTable sizes;
+            try { sizes = library.Table(family); }
             catch (System.IO.IOException) { continue; }
             // EN 10253-2 and EN 10253-4 are different materials with the same sizes.
             var parts = want.Standards.Select(s => s.Substring(family.Standard.Length * (s.StartsWith(family.Standard, StringComparison.Ordinal) ? 1 : 0))).Where(p => p.StartsWith("-", StringComparison.Ordinal)).ToArray();
             string number = family.Standard.Split(' ')[^1];
             double part = parts.Length == 0 || parts.Any(p => family.Name.Contains(number + p, StringComparison.Ordinal)) ? 0 : family.Name.Contains(number + "-", StringComparison.Ordinal) ? 2 : 1;
-            int angleColumn = Array.FindIndex(table.Columns, c => AngleName.IsMatch(c.Heading) || AngleName.IsMatch(c.Key));
-            foreach (var (row, size) in table.Rows.Zip(Columns.Read(table, family.Map, family.Type)))
+            // The standard that the fabricated part came from is the first choice.
+            if (!same) part += 3;
+            // A butt weld fits the plain end of a pipe. A flange with a welding neck does too.
+            if (joint ? want.Type == "Flange" && !Rules.NeckFlange(family.Name) : !Rules.Welded(family.Exact)) part += 10;
+            if (want.Rating.Length > 0 && Rules.Rating(family.Name) != want.Rating) part += 5;
+            int angleColumn = Array.FindIndex(sizes.Columns, c => AngleName.IsMatch(c.Heading) || AngleName.IsMatch(c.Key));
+            foreach (var (row, size) in sizes.Rows.Zip(Columns.Read(sizes, family.Map, family.Type)))
             {
-                if (size.OD is not double od || Math.Abs(od - want.OD) > SameOD) continue;
-                if (want.Type != "Elbow" && Math.Abs((size.OD2 ?? od) - want.OD2) > SameOD) continue;
+                if (want.Type == "Gasket" ? !(size.OD is double g0 ? Math.Abs(g0 - want.OD) <= SameOD || size.DN is int n && dns.Contains(n) : size.DN is int m && dns.Contains(m)) :
+                    size.OD is not double o || Math.Abs(o - want.OD) > SameOD) continue;
+                double od = size.OD ?? want.OD;
+                if (want.Type != "Elbow" && !joint && Math.Abs((size.OD2 ?? od) - want.OD2) > SameOD) continue;
                 double? angle = named ?? (want.Type == "Elbow" && angleColumn >= 0 ? Sizes.Number(row.Values[angleColumn].TrimEnd('°', ' ')) : null);
                 if (angle is double g && g > 0 && Math.Abs(g - want.Angle) > .1) continue;
-                var values = row.Values.Select((v, i) => Columns.Millimetres(v, table.Columns[i].Units)).OfType<double>().ToArray();
-                int missing = want.Sizes.Count(group => !group.Any(s => values.Any(v => Math.Abs(v - s) <= SameSize)));
-                double wall = size.Wall is double w ? Math.Round(Math.Abs(w - want.Wall), 1) : .5;
-                string warning = string.Join("; ", new[] { same || !Rules.Listed(family.Standard) ? "" : "standard is " + family.Standard, family.Warning, Rules.SizeWarning(table, row) ?? "" }.Where(w => w.Length > 0));
+                var values = row.Values.Select((v, i) => Columns.Millimetres(v, sizes.Columns[i].Units)).OfType<double>().ToArray();
+                // A flange or gasket of another standard seldom has the same dimensions, so the nearest one comes first.
+                double missing = joint ? Math.Round(want.Sizes.Sum(group => group.Min(s => values.Select(v => Math.Abs(v - s)).DefaultIfEmpty(1000).Min())), 1) :
+                    want.Sizes.Count(group => !group.Any(s => values.Any(v => Math.Abs(v - s) <= SameSize)));
+                double wall = joint ? 0 : size.Wall is double w ? Math.Round(Math.Abs(w - want.Wall), 1) : .5;
+                // A heavy schedule is right when the pipe has the same wall.
+                string heavy = Rules.SizeWarning(sizes, row) ?? "";
+                if (heavy == Rules.Heavier && wall <= .15) heavy = "";
+                string warning = string.Join("; ", new[] { same || !table || joint || !Rules.Listed(family.Standard) ? "" : "standard is " + family.Standard, family.Warning, heavy }.Where(w => w.Length > 0));
                 int level = family.Warning.Length > 0 ? 2 : warning.Length > 0 ? 1 : 0;
                 result.Add((new Candidate(family, row.Id, size.Wall, warning), level, part, wall, angle == null && want.Type == "Elbow" ? 1 : 0, missing));
             }
@@ -70,7 +85,8 @@ internal static class Matcher
 }
 
 // One end of a fitting that is to be replaced. Free ends may slide along their axis, because a pipe or nothing follows them.
-internal sealed record FitEnd(XYZ Center, XYZ Normal, double OD, bool Free);
+// A Face end is the sealing face of a flange or gasket. Its diameter may differ.
+internal sealed record FitEnd(XYZ Center, XYZ Normal, double OD, bool Free, bool Face = false);
 
 // Where the replacement goes. Shift is how far each end moves outward along its own axis (cm).
 internal sealed class Swap
@@ -95,10 +111,22 @@ internal sealed class Swap
         return best;
     }
 
+    // Places a gasket of another thickness and moves the flange at one side of it by the difference.
+    internal static (FitEnd[] Gasket, Swap Placed, FitEnd[] Flange, Swap Moved)? Push(FitEnd[] gasket, int side, IReadOnlyList<CatalogPort> have, FitEnd[] flange, int face, IReadOnlyList<CatalogPort> ports)
+    {
+        static FitEnd[] With(FitEnd[] ends, int i, FitEnd end) { var copy = ends.ToArray(); copy[i] = end; return copy; }
+        if (Find(With(gasket, side, gasket[side] with { Free = true }), have, out _) is not Swap open) return null;
+        var move = gasket[side].Normal * open.Shift[side];
+        var ends = With(gasket, side, gasket[side] with { Center = gasket[side].Center + move });
+        var pushed = With(flange, face, flange[face] with { Center = flange[face].Center + move });
+        return Find(ends, have, out _) is Swap closed && Find(pushed, ports, out _) is Swap moved ? (ends, closed, pushed, moved) : null;
+    }
+
     private static IEnumerable<CatalogPort[]> Assign(IReadOnlyList<FitEnd> need, IReadOnlyList<CatalogPort> have, CatalogPort[] chosen)
     {
         if (chosen.Length == need.Count) { yield return chosen; yield break; }
-        foreach (var port in have.Where(p => !chosen.Contains(p) && Math.Abs(p.OD - need[chosen.Length].OD) <= SameOD))
+        bool Outermost(CatalogPort p) => !have.Any(q => (q.Normal - p.Normal).Length < 1e-5 && (q.Center - p.Center).Dot(p.Normal) > 1e-5);
+        foreach (var port in have.Where(p => !chosen.Contains(p) && (need[chosen.Length].Face ? Outermost(p) : Math.Abs(p.OD - need[chosen.Length].OD) <= SameOD)))
             foreach (var full in Assign(need, have, chosen.Append(port).ToArray())) yield return full;
     }
 

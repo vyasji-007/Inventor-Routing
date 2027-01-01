@@ -8,10 +8,11 @@ using Forms = System.Windows.Forms;
 
 namespace Routing;
 
-// Replaces the fabricated elbows, tees and reducers of a route with Content Center parts when the user clicks Finish.
+// Replaces the fabricated fittings of a route with Content Center parts when the user clicks Finish.
+// Only the standards of the route's pipe specification are used.
 public sealed partial class Server
 {
-    private static readonly string[] Replaceable = { "Elbow", "Tee", "Reducer" };
+    private static readonly string[] Replaceable = { "Elbow", "Tee", "Reducer", "Flange", "Gasket" };
 
     private sealed class Report
     {
@@ -44,6 +45,9 @@ public sealed partial class Server
         internal Anchor? Anchor;
         internal CatalogMember? Member;
         internal Swap? Swap;
+        // The flange that moved along with this gasket, because the Content Center gasket has another thickness.
+        internal Target? Partner;
+        internal string Rating = "";
     }
     private sealed class PipeChange
     {
@@ -54,18 +58,19 @@ public sealed partial class Server
     }
 
     // Runs after the fabricated route has been saved. Any problem leaves the fitting as it is.
-    private bool ReplaceOnFinish(AssemblyDocument top, AssemblyDocument route, out List<PartDocument> adjusted)
+    private bool ReplaceOnFinish(AssemblyDocument top, AssemblyDocument route, PipeSpec spec, out List<PartDocument> adjusted)
     {
         var report = new Report();
         adjusted = report.Adjusted;
         var library = Saved();
-        if (!library.Families.Any(f => f.Ready && Replaceable.Contains(f.Type)))
+        if (!library.Families.Any(f => f.Ready && !f.Other && spec.Allows(f)))
         {
             if (route.ComponentDefinition.Occurrences.Cast<ComponentOccurrence>().Any(o => Replaceable.Contains(Kind(o))))
-                app.StatusBarText = "Fittings stay fabricated. No Content Center elbow, tee or reducer is saved on this computer.";
+                app.StatusBarText = library.Families.Count == 0 ? "Fittings stay fabricated. Click Update Content Center to save your fittings on this computer." :
+                    $"Fittings stay fabricated. No saved Content Center fitting belongs to the specification {spec.Name}.";
             return false;
         }
-        using (var window = new UpdateWindow(ReplaceSteps(top, route, library, report), "Replace fittings"))
+        using (var window = new UpdateWindow(ReplaceSteps(top, route, library, spec, report), "Replace fittings"))
         {
             var result = window.ShowDialog(this);
             if (window.Error != null) throw new InvalidOperationException("The fittings that were not replaced yet stay fabricated. " + window.Error.Message, window.Error);
@@ -78,7 +83,7 @@ public sealed partial class Server
         return report.Replaced > 0;
     }
 
-    private IEnumerable<string> ReplaceSteps(AssemblyDocument top, AssemblyDocument route, Library library, Report report)
+    private IEnumerable<string> ReplaceSteps(AssemblyDocument top, AssemblyDocument route, Library library, PipeSpec spec, Report report)
     {
         yield return "Matching the fittings with your saved list";
         var clock = Stopwatch.StartNew();
@@ -92,36 +97,40 @@ public sealed partial class Server
             try { targets.Add(Describe(top, route, owner, item)); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { report.Kept.Add($"{item.Name}: {ex.Message}"); }
         }
-        var ranked = targets.GroupBy(t => t.Want.Key).Select(g => (Targets: g.ToArray(), Choices: Matcher.Rank(library, g.First().Want))).ToArray();
         report.Match = clock.Elapsed;
 
         // Each different size is created once and shared by every fitting that needs it.
         clock.Restart();
         var families = new Dictionary<string, ContentFamily>();
-        foreach (var (group, choices) in ranked)
+        // Gaskets come last, because they take the pressure class of their flange.
+        foreach (string kind in Replaceable)
+        foreach (var group in targets.Where(t => t.Want.Type == kind).GroupBy(t => (t.Want with { Rating = RatingOf(t, targets) }).Key).Select(g => g.ToArray()).ToArray())
         {
+            var want = group[0].Want with { Rating = RatingOf(group[0], targets) };
+            var choices = Matcher.Rank(library, want, spec);
             var waiting = group.ToList();
-            string? problem = choices.Length == 0 ? "no saved size matches " + group[0].Want : null;
-            foreach (var choice in choices.Take(4))
+            string? problem = choices.Length == 0 ? $"{spec.Name} has no saved size for " + want : null;
+            foreach (var choice in Choices(choices, kind))
             {
                 if (waiting.Count == 0) break;
-                yield return $"Preparing Content Center parts\n\n{group[0].Want}";
+                yield return $"Preparing Content Center parts\n\n{want}";
                 CatalogMember member;
                 try { member = CenterPicker.Retrieve(app, choice.Family.Id, choice.Row, families); report.Created++; }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { problem ??= ex.Message; continue; }
                 bool used = false, shape = false;
                 foreach (var target in waiting.ToArray())
                 {
-                    var swap = Swap.Find(target.Ends, member.Ports, out shape);
-                    if (swap == null) { if (shape) problem = "the Content Center part has another length, and there is no pipe next to it that can be adjusted"; continue; }
-                    (target.Member, target.Swap) = (member, swap);
+                    var swap = kind == "Gasket" ? FitGasket(target, member, targets, out shape) : Swap.Find(target.Ends, member.Ports, out shape);
+                    if (swap == null) { if (shape) problem = kind == "Gasket" ? "the Content Center gasket has another thickness, and neither flange can move" : "the Content Center part has another length, and there is no pipe next to it that can be adjusted"; continue; }
+                    (target.Member, target.Swap, target.Rating) = (member, swap, Rules.Rating(choice.Family.Name));
                     waiting.Remove(target);
                     used = true;
                 }
-                if (!shape && !used) problem ??= "the Content Center parts with this OD have another shape";
-                if (used && choice.Warning.Length > 0) report.Notes.Add($"{group[0].Want}: used {choice.Family.Name} ({choice.Warning})");
-                if (used && choice.Wall is double wall && Math.Abs(wall - group[0].Want.Wall) > .15)
-                    report.Notes.Add($"{group[0].Want}: wall {wall:0.##} mm instead of {group[0].Want.Wall:0.##} mm");
+                if (!shape && !used) problem ??= kind is "Flange" or "Gasket" ? "no saved part has ends that fit here" : "the Content Center parts with this OD have another shape";
+                if (used && kind is "Flange" or "Gasket") report.Notes.Add($"{want}: used {choice.Family.Name}. Check the pressure class.");
+                if (used && choice.Warning.Length > 0) report.Notes.Add($"{want}: used {choice.Family.Name} ({choice.Warning})");
+                if (used && kind != "Flange" && choice.Wall is double wall && Math.Abs(wall - want.Wall) > .15)
+                    report.Notes.Add($"{want}: wall {wall:0.##} mm instead of {want.Wall:0.##} mm");
             }
             foreach (var target in waiting) report.Kept.Add($"{target.Name}: {problem}");
         }
@@ -137,6 +146,12 @@ public sealed partial class Server
         {
             ready.Remove(last!);
             report.Kept.Add($"{last!.Name}: {tight}");
+            // Its gasket was placed for the moved flange.
+            foreach (var gasket in ready.Where(t => t.Partner == last).ToArray())
+            {
+                ready.Remove(gasket);
+                report.Kept.Add($"{gasket.Name}: its flange stays fabricated");
+            }
         }
         if (ready.Count > 0)
         {
@@ -171,7 +186,53 @@ public sealed partial class Server
         if (OpenEnds.Outer(OpenEnds.Measure(item)).Length != (kind == "Tee" ? 3 : 2)) throw new InvalidOperationException("its ends could not be read");
         var target = Inspect(top, route, owner, item);
         target.Want = WantOf(kind, target.Rings, (PartComponentDefinition)item.Definition, RouteInfo.Read(item, "Standard"));
+        // A gasket has the size of the pipe behind its flange.
+        if (kind == "Gasket") target.Want = target.Want with { OD = PipeBehind(route, target), OD2 = 0 };
         return target;
+    }
+
+    private static IEnumerable<Candidate> Choices(Candidate[] ranked, string kind)
+    {
+        if (kind is not ("Flange" or "Gasket")) return ranked.Take(4);
+        // Many flanges share a pipe size. Trying several sizes of one family would only repeat the same answer.
+        return ranked.GroupBy(c => c.Family.Id).SelectMany(g => g.Take(2)).Take(8);
+    }
+
+    private static string Beside(Link link, Target t) => (link.Up.Part == t.Name ? link.Down : link.Up).Part;
+
+    private static string RatingOf(Target gasket, List<Target> targets) => gasket.Want.Type != "Gasket" ? "" : gasket.Links.OfType<Link>()
+        .Select(l => targets.FirstOrDefault(t => t.Name == Beside(l, gasket))?.Rating ?? "").FirstOrDefault(r => r.Length > 0) ?? "";
+
+    private double PipeBehind(AssemblyDocument route, Target gasket)
+    {
+        foreach (var link in gasket.Links.OfType<Link>())
+        {
+            var part = route.ComponentDefinition.Occurrences.ItemByName[Beside(link, gasket)];
+            if (Kind(part) == "Flange" && part.Definition is PartComponentDefinition flange) return (double)flange.Parameters["PipeOD"].Value * 10;
+            if (Kind(part) != "Content") continue;
+            var face = (link.Up.Part == gasket.Name ? link.Down : link.Up).End;
+            // The pipe end of a Content Center flange points the other way and is the smallest of its ends.
+            var pipe = OpenEnds.Outer(OpenEnds.Measure(part)).Where(r => !r.Bolted && !Same(r.Center, face.Center)).OrderBy(r => r.OD).FirstOrDefault();
+            if (pipe != null) return pipe.OD * 10;
+        }
+        throw new InvalidOperationException("no flange of this route is next to it");
+    }
+
+    // A gasket of another thickness moves the flange on one side. The pipe behind that flange takes up the difference.
+    private static Swap? FitGasket(Target gasket, CatalogMember member, List<Target> targets, out bool shape)
+    {
+        if (Swap.Find(gasket.Ends, member.Ports, out shape) is Swap same) return same;
+        if (!shape) return null;
+        for (int side = 1; side >= 0; side--)
+        {
+            if (gasket.Links[side] is not Link link || targets.FirstOrDefault(t => t.Name == Beside(link, gasket)) is not { Want.Type: "Flange", Swap: not null, Anchor: null } flange) continue;
+            int face = Array.FindIndex(flange.Links, l => l?.Name == link.Name);
+            if (face < 0 || !flange.Ends[1 - face].Free || targets.Any(t => t.Partner == flange)) continue;
+            if (Swap.Push(gasket.Ends, side, member.Ports, flange.Ends, face, flange.Member!.Ports) is not var (ends, closed, pushed, moved)) continue;
+            (flange.Ends, flange.Swap, gasket.Ends, gasket.Partner) = (pushed, moved, ends, flange);
+            return closed;
+        }
+        return null;
     }
 
     // The ends of a fitting with everything that is connected to them. The inlet comes first.
@@ -221,7 +282,9 @@ public sealed partial class Server
         {
             var link = target.Links[i];
             bool free = link == null ? known && !(anchored is XYZ p && Same(p, r.Center)) : PipeBeside(route, link, item) != null;
-            return new FitEnd(r.Center, r.Normal, r.OD, free);
+            // The face of a flange is its larger end. Both ends of a gasket are faces.
+            string kind = Kind(item);
+            return new FitEnd(r.Center, r.Normal, r.OD, free, kind == "Gasket" || kind == "Flange" && r.OD >= rings.Max(x => x.OD) - 1e-6);
         }).ToArray();
         target.Rings = rings;
         return target;
@@ -252,6 +315,15 @@ public sealed partial class Server
             angle = radians * 180 / Math.PI;
             sizes = new[] { angle < 179 ? new[] { radius, radius * Math.Tan(radians / 2) + straight } : new[] { radius, 2 * radius } };
         }
+        else if (kind == "Flange")
+        {
+            od = od2 = Mm("PipeOD");
+            sizes = new[] { new[] { Mm("FlangeOD") }, new[] { Math.Abs((rings[1].Center - rings[0].Center).Dot(rings[0].Normal)) * 10 } };
+        }
+        else if (kind == "Gasket")
+        {
+            sizes = new[] { new[] { rings[0].OD * 10 }, new[] { rings[0].ID * 10 }, new[] { Math.Abs((rings[1].Center - rings[0].Center).Dot(rings[0].Normal)) * 10 } };
+        }
         else if (kind == "Reducer")
         {
             var delta = rings[1].Center - rings[0].Center;
@@ -269,7 +341,7 @@ public sealed partial class Server
             sizes = new[] { new[] { run, run / 2 }, new[] { height } };
         }
         // Parts from before version 2.2 do not name their standard. Their dimensions in the table do.
-        var standards = standard.Length > 0 ? new[] { standard } : Table.StandardsOf(kind, od, od2, angle, sizes[0][0]);
+        var standards = standard.Length > 0 ? new[] { standard } : kind is "Flange" or "Gasket" ? Array.Empty<string>() : Table.StandardsOf(kind, od, od2, angle, sizes[0][0]);
         return new Want(kind, od, od2, wall, angle, eccentric, standards, sizes);
     }
 

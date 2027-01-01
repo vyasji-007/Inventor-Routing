@@ -19,7 +19,7 @@ internal sealed class RibbonIcons : AxHost
             using var pipe=new Pen(Color.FromArgb(27,92,148),8) {LineJoin=LineJoin.Round};
             using var light=new Pen(Color.LightSkyBlue,4) {LineJoin=LineJoin.Round};
             using var tool=new Pen(Color.DarkOrange,4);
-            if(id is "UpdateCenter" or "Library")
+            if(id is "UpdateCenter" or "Library" or "Specification")
             {
                 g.FillRectangle(Brushes.SteelBlue,3,6,26,23);
                 g.FillRectangle(Brushes.SkyBlue,3,3,12,5);
@@ -28,6 +28,13 @@ internal sealed class RibbonIcons : AxHost
                 {
                     g.DrawArc(symbol,9,10,14,14,-20,285);
                     g.FillPolygon(Brushes.Orange,new[]{new Point(19,6),new Point(19,15),new Point(11,11)});
+                }
+                else if(id=="Specification")
+                {
+                    g.DrawLines(symbol,new[]{new Point(7,14),new Point(10,17),new Point(15,11)});
+                    g.DrawLines(symbol,new[]{new Point(7,23),new Point(10,26),new Point(15,20)});
+                    g.DrawLine(symbol,18,15,26,15);
+                    g.DrawLine(symbol,18,24,26,24);
                 }
                 else
                 {
