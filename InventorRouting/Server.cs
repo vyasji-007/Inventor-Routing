@@ -208,6 +208,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
             if(port.CanCreate) port.Joint=Table.Face(port.OD!.Value*10,port.ID!.Value*10) ??
                 (port.HasBoltHoles ? new Joint(port.OD.Value*10,port.ID.Value*10) : null);
             panel?.Display(port,false);
+            panel?.TakeFocus();
         }
         catch (Exception ex) { Reject(ex.Message,view); }
     }
@@ -449,6 +450,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
                 {
                     BeginInteraction(panel.Continuing);
                     Resume();
+                    panel?.TakeFocus();
                 }
                 else Pause(false);
             }

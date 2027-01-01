@@ -21,6 +21,8 @@ public sealed partial class Server
     {
         EdgeProxy edge=>edge.ContainingOccurrence,
         FaceProxy face=>face.ContainingOccurrence,
+        SurfaceBodyProxy body=>body.ContainingOccurrence,
+        VertexProxy vertex=>vertex.ContainingOccurrence,
         WorkAxisProxy axis=>axis.ContainingOccurrence,
         WorkPlaneProxy plane=>plane.ContainingOccurrence,
         ComponentOccurrence occurrence=>occurrence,

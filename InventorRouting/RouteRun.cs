@@ -37,6 +37,17 @@ internal static class RouteInfo
         }
     }
 
+    // The direction of tee port 1 in the part's own coordinates, so that an edited tee keeps its port numbers.
+    internal static void Port(ComponentOccurrence item,XYZ first)
+    {
+        var sets=item.AttributeSets;
+        if(!Marked(sets)) return;
+        var set=sets[Tag];
+        string value=string.Join(";",new[]{first.X,first.Y,first.Z}.Select(v=>v.ToString("0.######",System.Globalization.CultureInfo.InvariantCulture)));
+        if(set.NameIsUsed["Port1"]) set["Port1"].Value=value;
+        else set.Add("Port1",ValueTypeEnum.kStringType,value);
+    }
+
     // The first removed part and everything after it, in flow order. A route can branch at a tee.
     internal static string[] Tail(string first,IEnumerable<(string From,string To)> links)
     {

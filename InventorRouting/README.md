@@ -1,4 +1,4 @@
-# Routing 2.5
+# Routing 2.6
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is not needed.
 
@@ -33,6 +33,10 @@ Start Measure or any other Inventor command at any time. The Routing window stay
 
 If you delete or move the last routed part meanwhile, Routing cannot continue from it. Click Finish and use Continue Route.
 
+## Keyboard
+
+In the Routing window **Tab** and **Shift+Tab** go through the fields and buttons of a page. **Enter** presses the focused button, or the main button when you are in a field. After you chose a value with a button, such as 90°, Enter creates the part. **Space** presses the focused button again. **Esc** closes the window.
+
 ## Simplified on purpose
 
 - The weld seam of an olet is not drawn. The sheet has no olet dimensions, so check the size, base and height.
@@ -66,7 +70,10 @@ When **Replace fittings from Content Center on Finish** is checked, Finish repla
 
 ## Other commands
 
-- **Edit Route Part** changes the dimensions of a placed part.
+- **Edit Route Part** changes the dimensions of a placed part. You can also **double-click** the part in the model. This works on a whole route assembly too, because Routing looks for the part under the mouse.
+  - Tee: **Connect at port**, **Continue from port** and **Roll**. Everything after the tee moves along. With parts on both other ports, the second one takes the port that is left. A port with another OD gives a warning first.
+  - Elbow: **Roll**.
+  - Content Center tees and elbows: the same, with **Change size** for another size.
 - **Continue Route** adds more parts to a finished route, in the same route assembly. Select the part at the free end, or a Tee with a free branch. After a flange face it offers a gasket or the mating flange.
 - **Insert Inline** adds a component file, such as a valve or an instrument. Select any routed part, then choose the position:
   - between that part and the next or previous one
@@ -79,7 +86,7 @@ Continue Route and Insert Inline need a route that is placed once, directly in t
 
 ## What was checked
 
-Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket, the Content Center option, olets, pipe diameters and pausing for other commands still need a check in Inventor.
+Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket, the Content Center option, olets, pipe diameters, pausing for other commands, tee ports and roll in Edit Route Part, double-click and the keyboard still need a check in Inventor.
 
 ## Build and install
 

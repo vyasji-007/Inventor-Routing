@@ -161,9 +161,33 @@ internal sealed class RoutePanel : RoutingWindow
         inlets.SelectedIndexChanged += (_, _) => RefreshExits();
         exits.SelectedIndexChanged += (_, _) => Recalculate();
         AcceptButton = primary;
-        KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); } };
+        KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && ActiveControl is not ComboBox { DroppedDown: true }) { e.SuppressKeyPress = true; Close(); } };
         CaptureLayout(360, 404, 460);
         ResetPreview("Select a circular edge on a flat, hollow end.");
+    }
+
+    // Enter presses the focused button. When that button was pressed already, such as 90°, Enter goes on and creates the part.
+    private Button? pressed;
+    protected override bool ProcessDialogKey(Keys key)
+    {
+        if (key == Keys.Enter && step is Step.Fitting or Step.Member && ActiveControl is Button button && button == pressed && button != back)
+        {
+            primary.PerformClick();
+            return true;
+        }
+        return base.ProcessDialogKey(key);
+    }
+
+    // Lets the keyboard work in this window at once, after a click or a new part in the model.
+    internal void TakeFocus()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        BeginInvoke(new Action(() =>
+        {
+            if (IsDisposed || !Visible || Paused) return;
+            Activate();
+            ActiveControl?.Focus();
+        }));
     }
 
     private Button[] Ports(string name, Action<int> pick) => Enumerable.Range(1, 3).Select(n =>
@@ -176,7 +200,7 @@ internal sealed class RoutePanel : RoutingWindow
     private Button Action(string text, Action click)
     {
         var button = new Button { Text = text, UseMnemonic = false };
-        button.Click += (_, _) => click();
+        button.Click += (_, _) => { pressed = button; click(); };
         Controls.Add(button);
         return button;
     }
@@ -286,6 +310,8 @@ internal sealed class RoutePanel : RoutingWindow
                 memberName, inletLabel, inlets, exitLabel, exits, undo, center, swap, back, primary, finish, cancel }
             .Concat(connect).Concat(proceed).Concat(angles).Concat(kinds.Values).Concat(fields.Values.SelectMany(f => new Control[] { f.Label, f.Box })))
             control.Visible = used.Contains(control);
+        OrderTabs(used.Concat(new[] { parameter }), primary, back, finish, cancel, parameter);
+        pressed = null;
         title = Text;
         ShowTitle();
         FitPage(y + 8);

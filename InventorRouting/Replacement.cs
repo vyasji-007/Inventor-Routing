@@ -37,6 +37,7 @@ public sealed partial class Server
         internal ComponentOccurrence Item = null!;
         internal string Name = "";
         internal Want Want = null!;
+        internal Ring[] Rings = Array.Empty<Ring>();
         internal FitEnd[] Ends = Array.Empty<FitEnd>();
         internal Link?[] Links = Array.Empty<Link?>();
         internal AngleConstraint[] Turns = Array.Empty<AngleConstraint>();
@@ -167,9 +168,16 @@ public sealed partial class Server
     private Target Describe(AssemblyDocument top, AssemblyDocument route, ComponentOccurrence? owner, ComponentOccurrence item)
     {
         string kind = Kind(item);
-        var def = (PartComponentDefinition)item.Definition;
+        if (OpenEnds.Outer(OpenEnds.Measure(item)).Length != (kind == "Tee" ? 3 : 2)) throw new InvalidOperationException("its ends could not be read");
+        var target = Inspect(top, route, owner, item);
+        target.Want = WantOf(kind, target.Rings, (PartComponentDefinition)item.Definition, RouteInfo.Read(item, "Standard"));
+        return target;
+    }
+
+    // The ends of a fitting with everything that is connected to them. The inlet comes first.
+    private Target Inspect(AssemblyDocument top, AssemblyDocument route, ComponentOccurrence? owner, ComponentOccurrence item)
+    {
         var rings = OpenEnds.Outer(OpenEnds.Measure(item));
-        if (rings.Length != (kind == "Tee" ? 3 : 2)) throw new InvalidOperationException("its ends could not be read");
         var all = item.Constraints.Cast<AssemblyConstraint>().ToArray();
         if (all.Any(c => c.Suppressed || Unsolved(c) || c is not (InsertConstraint or AngleConstraint))) throw new InvalidOperationException("it has other or broken constraints");
         var target = new Target { Item = item, Name = item.Name, Turns = all.OfType<AngleConstraint>().ToArray() };
@@ -215,7 +223,7 @@ public sealed partial class Server
             bool free = link == null ? known && !(anchored is XYZ p && Same(p, r.Center)) : PipeBeside(route, link, item) != null;
             return new FitEnd(r.Center, r.Normal, r.OD, free);
         }).ToArray();
-        target.Want = WantOf(kind, rings, def, RouteInfo.Read(item, "Standard"));
+        target.Rings = rings;
         return target;
     }
 

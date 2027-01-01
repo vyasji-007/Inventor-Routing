@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace Routing;
@@ -28,6 +29,25 @@ internal abstract class RoutingWindow : Form
         foreach (Control control in Controls)
             design.Add(control,control.Bounds);
         ClientSize = new Size((int)Math.Round(initialWidth * ScaleFactor),ClientSize.Height);
+    }
+
+    // Inventor runs the message loop, so Windows Forms does not see Tab, Enter and the arrow keys by itself.
+    private const int KeyDownMessage = 0x100, CharacterMessage = 0x102;
+    protected override bool ProcessKeyPreview(ref Message m)
+    {
+        if (m.Msg == KeyDownMessage && FromChildHandle(m.HWnd) is Control focused && focused != this &&
+            PreProcessControlMessage(focused, ref m)) return true;
+        // The character that belongs to Tab or Enter would only make a text box beep.
+        if (m.Msg == CharacterMessage && (char)m.WParam is '\r' or '\n' or '\t') return true;
+        return base.ProcessKeyPreview(ref m);
+    }
+    private static bool PreProcessControlMessage(Control control, ref Message m) => control.PreProcessControlMessage(ref m) == PreProcessControlState.MessageProcessed;
+
+    // Tab goes from top to bottom and from left to right over the current page.
+    protected void OrderTabs(IEnumerable<Control> shown, params Control[] last)
+    {
+        int index = 0;
+        foreach (var control in shown.OrderBy(c => Array.IndexOf(last, c)).ThenBy(c => design[c].Top / 8).ThenBy(c => design[c].Left)) control.TabIndex = index++;
     }
 
     protected void Position(Control control,int x,int y,int width,int height) =>

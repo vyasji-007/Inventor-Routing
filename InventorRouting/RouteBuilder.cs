@@ -454,6 +454,7 @@ internal sealed class RouteBuilder
             bool olet = segment.Kind==Kind.Olet;
             var start = olet ? null : RimAt(part,port.Center,segment.InletOD);
             if(RouteInfo.Marked(assembly.AttributeSets)) RouteInfo.Mark(part,segment.Prefix,null,segment.Standard);
+            if(segment.Kind==Kind.Tee) RouteInfo.Port(part,Array.Find(segment.Ends,e=>e.Number==1)!.Normal);
             part.Grounded=first;
             if(olet) Attach(assembly,source.ContainingOccurrence,part,segment.Distance);
             var insert = first || olet ? null : def.Constraints.AddInsertConstraint2(source,start,!port.Flipped,0.0,!segment.RequiresRoll);
