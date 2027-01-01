@@ -58,17 +58,17 @@ internal sealed class CenterPicker : Form
         Read(f => family != null ? f.Id == family : f.Ready && f.Type == type);
         complete = family != null;
         every.Visible = family == null;
-        every.CheckedChanged += (_, _) =>
+        every.CheckedChanged += (_, _) => Safe.Run(this, () =>
         {
             if (!complete) Read(f => !f.Ready && f.Type == type);
             complete = true;
             Standards();
             Fill();
-        };
-        standard.SelectedIndexChanged += (_, _) => { if (!filling) Fill(); };
-        search.TextChanged += (_, _) => Fill();
-        list.SelectedIndexChanged += (_, _) => { place.Enabled = list.SelectedIndex >= 0; warning.Text = Warning.Length > 0 ? "Warning: " + Warning : ""; };
-        list.DoubleClick += (_, _) => place.PerformClick();
+        });
+        standard.SelectedIndexChanged += (_, _) => Safe.Run(this, () => { if (!filling) Fill(); });
+        search.TextChanged += (_, _) => Safe.Run(this, () => Fill());
+        list.SelectedIndexChanged += (_, _) => Safe.Run(this, () => { place.Enabled = list.SelectedIndex >= 0; warning.Text = Warning.Length > 0 ? "Warning: " + Warning : ""; });
+        list.DoubleClick += (_, _) => Safe.Run(this, () => place.PerformClick());
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         actions.Controls.AddRange(new Control[] { cancel, place });

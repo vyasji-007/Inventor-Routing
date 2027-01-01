@@ -55,8 +55,8 @@ internal sealed class RouteDialog : Form
         if(confirm) list.SelectionMode=SelectionMode.None;
         else
         {
-            list.SelectedIndexChanged+=(_,_)=>apply.Enabled=list.SelectedIndex>=0;
-            list.DoubleClick+=(_,_)=>apply.PerformClick();
+            list.SelectedIndexChanged+=(_,_)=>Safe.Run(this, () => apply.Enabled=list.SelectedIndex>=0);
+            list.DoubleClick+=(_,_)=>Safe.Run(this, () => apply.PerformClick());
         }
         return ShowDialog(owner)==DialogResult.OK ? (confirm ? 0 : list.SelectedIndex) : -1;
     }
@@ -93,12 +93,12 @@ internal sealed class RouteDialog : Form
     internal void Apart(ComboBox a,ComboBox b)
     {
         int[] last={a.SelectedIndex,b.SelectedIndex};
-        void Watch(ComboBox self,int mine,ComboBox other)=>self.SelectedIndexChanged+=(_,_)=>
+        void Watch(ComboBox self,int mine,ComboBox other)=>self.SelectedIndexChanged+=(_,_)=>Safe.Run(this,()=>
         {
             int before=last[mine];
             last[mine]=self.SelectedIndex;
             if(other.SelectedIndex==self.SelectedIndex) other.SelectedIndex=before;
-        };
+        });
         Watch(a,0,b);
         Watch(b,1,a);
     }
@@ -108,12 +108,12 @@ internal sealed class RouteDialog : Form
         var field=Measure(label,value);
         var turn=Add(new Button {Text="Turn by 90°",AutoSize=true});
         turn.Dock=DockStyle.None;
-        turn.Click+=(_,_)=>
+        turn.Click+=(_,_)=>Safe.Run(this,()=>
         {
             if(!fx.Try(field.Text,"deg",out double now)) return;
             now=Math.Round((now+90)%360,6);
             field.Text=(now>180 ? now-360 : now).ToString("G15",CultureInfo.CurrentCulture);
-        };
+        });
         return field;
     }
 
@@ -160,8 +160,8 @@ internal sealed class RouteDialog : Form
                 "Next, choose the component file.";
             apply.Enabled=ok;
         }
-        where.SelectedIndexChanged+=(_,_)=>{ Check(); if(field.Enabled) field.Focus(); };
-        field.TextChanged+=(_,_)=>Check();
+        where.SelectedIndexChanged+=(_,_)=>Safe.Run(this, () => { Check(); if(field.Enabled) field.Focus(); });
+        field.TextChanged+=(_,_)=>Safe.Run(this, () => Check());
         apply.Text="Continue";
         where.SelectedIndex=0;
         bool accepted=ShowDialog(owner)==DialogResult.OK;
@@ -199,14 +199,14 @@ internal sealed class RouteDialog : Form
             return (to.Normal+from.Normal).Length<1e-5 &&
                 delta.Dot(to.Normal)>1e-5 && delta.Cross(to.Normal).Length<1e-5;
         }
-        inlet.SelectedIndexChanged+=(_,_)=>{
+        inlet.SelectedIndexChanged+=(_,_)=>Safe.Run(this,()=>{
             outlet.Items.Clear();
             if(inlet.SelectedItem is not CatalogPort from) return;
             outlet.Items.AddRange(member.Ports.Where(to=>Pair(from,to)).ToArray());
             if(outlet.Items.Count>0) outlet.SelectedIndex=0;
             apply.Enabled=outlet.SelectedIndex>=0;
-        };
-        outlet.SelectedIndexChanged+=(_,_)=>{ apply.Enabled=outlet.SelectedIndex>=0; Warn(); };
+        });
+        outlet.SelectedIndexChanged+=(_,_)=>Safe.Run(this, () => { apply.Enabled=outlet.SelectedIndex>=0; Warn(); });
         inlet.Items.AddRange(member.Ports.Where(p=>member.Ports.Any(to=>Pair(p,to))).OrderByDescending(p=>p.Fits(source)).ToArray());
         if(inlet.Items.Count==0)
             throw new InvalidOperationException("This position needs a component with two opposite ends on the same axis. For another shape, insert it at an open end and use Continue Route after it.");

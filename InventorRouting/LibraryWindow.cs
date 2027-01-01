@@ -85,20 +85,20 @@ internal sealed class LibraryWindow : Form
         standard.Items.Add(All);
         standard.Items.AddRange(Rules.Standards.Append(Unlisted).ToArray());
         type.SelectedIndex = standard.SelectedIndex = 0;
-        type.SelectedIndexChanged += (_, _) => Fill();
-        standard.SelectedIndexChanged += (_, _) => Fill();
-        attention.CheckedChanged += (_, _) => Fill();
-        leftOut.CheckedChanged += (_, _) => Fill();
-        include.Click += (_, _) => Include(families.SelectedRows.Cast<DataGridViewRow>());
-        includeAll.Click += (_, _) => Include(families.Rows.Cast<DataGridViewRow>());
-        exclude.Click += (_, _) => { if (current != null) Try(() => library.Exclude(current)); };
+        type.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Fill());
+        standard.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Fill());
+        attention.CheckedChanged += (_, _) => Safe.Run(this, () => Fill());
+        leftOut.CheckedChanged += (_, _) => Safe.Run(this, () => Fill());
+        include.Click += (_, _) => Safe.Run(this, () => Include(families.SelectedRows.Cast<DataGridViewRow>()));
+        includeAll.Click += (_, _) => Safe.Run(this, () => Include(families.Rows.Cast<DataGridViewRow>()));
+        exclude.Click += (_, _) => Safe.Run(this, () => { if (current != null) Try(() => library.Exclude(current)); });
         // After an update the user first sees what is missing when nothing else was saved.
         leftOut.Checked = library.Families.Count == 0 && library.LeftOut.Count > 0;
-        families.SelectionChanged += (_, _) => { if (!filling) Open(families.CurrentRow?.Tag as Family); };
-        editType.SelectedIndexChanged += (_, _) => Changed(true);
-        foreach (var (_, box) in columns) box.SelectedIndexChanged += (_, _) => Changed(false);
-        save.Click += (_, _) => SaveCorrection();
-        Load += (_, _) => { split.SplitterDistance = split.Width * 52 / 100; Fill(); };
+        families.SelectionChanged += (_, _) => Safe.Run(this, () => { if (!filling) Open(families.CurrentRow?.Tag as Family); });
+        editType.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Changed(true));
+        foreach (var (_, box) in columns) box.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Changed(false));
+        save.Click += (_, _) => Safe.Run(this, () => SaveCorrection());
+        Load += (_, _) => Safe.Run(this, () => { split.SplitterDistance = split.Width * 52 / 100; Fill(); });
     }
 
     private void Try(Action action)

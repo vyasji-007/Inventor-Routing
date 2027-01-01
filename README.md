@@ -1,8 +1,25 @@
-# Routing 2.3
+# Routing 2.6.1
 
-C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange and Gasket. Content Center is optional.
+C# add-in for Autodesk Inventor 2026. **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is optional.
 
-[Installation ZIP](Release/Routing%202.3.zip) · [SHA-256](Release/Routing%202.3.zip.sha256) · [Instructions and limitations](InventorRouting/README.md)
+[Installation ZIP](Release/Routing%202.6.1.zip) · [SHA-256](Release/Routing%202.6.1.zip.sha256) · [Instructions and limitations](InventorRouting/README.md) · [Security rules](SECURITY.md)
+
+## New in 2.6.1
+
+- [Security rules](SECURITY.md) for this and every later version. Each build checks them and stops when a file breaks one.
+- Saved lists are checked before use, and errors in Routing windows become a message.
+
+## New in 2.6
+
+- **Edit Route Part** changes the ports and roll of a Tee and the roll of an Elbow. Everything after the part moves along.
+- **Double-click** a routed part to edit it.
+- **Enter**, **Tab** and **Shift+Tab** work in the Routing window.
+
+## New in 2.4 and 2.5
+
+- **Add Olet** places a small branch on a pipe and cuts the hole.
+- Pipe OD and ID can change while routing and in Edit Route Part.
+- You can measure or use other Inventor commands while routing.
 
 ## New in 2.3
 

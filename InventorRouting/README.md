@@ -1,4 +1,4 @@
-# Routing 2.6
+# Routing 2.6.1
 
 **Route Start** builds a route from a pipe end with fabricated parts: Straight, Elbow, Reducer, Tee, Flange, Gasket and Olet. Content Center is not needed.
 
@@ -86,7 +86,7 @@ Continue Route and Insert Inline need a route that is placed once, directly in t
 
 ## What was checked
 
-Straight, Elbow, Reducer and Tee were placed in Inventor 2026. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket, the Content Center option, olets, pipe diameters, pausing for other commands, tee ports and roll in Edit Route Part, double-click and the keyboard still need a check in Inventor.
+Straight, Elbow, Reducer and Tee were placed in Inventor 2026, and editing a Tee, double-click and the keyboard were used there. Every row of the table was checked offline against the routing window. Replace fittings on Finish, Continue Route, the new Insert Inline positions, Flange, Gasket, the Content Center option, olets, pipe diameters, pausing for other commands, and turning an Elbow still need a check in Inventor.
 
 ## Build and install
 

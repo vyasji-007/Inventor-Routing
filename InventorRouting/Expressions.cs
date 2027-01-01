@@ -148,8 +148,8 @@ internal sealed class Expressions
             form.Controls.AddRange(new Control[] { list, search, expression, note, actions });
             form.CancelButton = cancel;
             search.TextChanged += (_, _) => { try { Filter(); } catch (Exception ex) { note.Text = ex.Message; } };
-            list.SelectedIndexChanged += (_, _) => Select();
-            list.DoubleClick += (_, _) => { if (field != null) insert.PerformClick(); };
+            list.SelectedIndexChanged += (_, _) => Safe.Run(form, () => Select());
+            list.DoubleClick += (_, _) => Safe.Run(form, () => { if (field != null) insert.PerformClick(); });
             insert.Click += (_, _) =>
             {
                 if (expression.Text != before) { note.Text = "Apply the edit first or select the parameter again to discard it."; return; }

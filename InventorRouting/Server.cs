@@ -278,7 +278,7 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
     private void Returned(object? sender,EventArgs args)
     {
         // Let the click that activated the window finish before Inventor starts a command.
-        if(panel is { Paused: true } window) window.BeginInvoke(new Action(()=>{ if(panel==window) Continue(); }));
+        if(panel is { Paused: true } window) Safe.Later(window,()=>{ if(panel==window) Continue(); });
     }
 
     // Shows the preview again, unless the user is still busy with another command. A value can be typed meanwhile.
@@ -548,6 +548,12 @@ public sealed partial class Server : ApplicationAddInServer, Forms.IWin32Window
         ribbonEvents = null!;
         command = null!;
         app = null!;
+        // Lets go of every Inventor object when the add-in unloads. Releasing them one by one is not safe here, because
+        // .NET shares one wrapper per COM object with the other add-ins in this process. See SECURITY.md.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
     }
 
     public object? Automation => null;

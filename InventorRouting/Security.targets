@@ -1,0 +1,48 @@
+<Project>
+  <!-- Enforces the rules of SECURITY.md. Every build in Visual Studio or with dotnet stops when a source file breaks one.
+       A rule can only be changed here, so an exception is always visible in the history of this file. -->
+  <UsingTask TaskName="CheckSecurityRules" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true"/>
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO"/>
+      <Using Namespace="System.Text.RegularExpressions"/>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var rules = new[]
+        {
+            new[] { "RT001", "Use System.Text.Json with fixed types. Unsafe deserializers are not allowed.",
+                @"\b(BinaryFormatter|NetDataContractSerializer|SoapFormatter|LosFormatter|ObjectStateFormatter|JavaScriptSerializer|DataContractSerializer|TypeNameHandling|JsonDerivedType|JsonPolymorphic)\b" },
+            new[] { "RT002", "XML is not parsed in this add-in. It would need DTDs prohibited and no external entities.",
+                @"\bSystem\.Xml\b|\b(XmlDocument|XDocument|XElement|XmlReader|XmlTextReader|XmlSerializer|XPathDocument|XslCompiledTransform|XmlUrlResolver|DtdProcessing)\b" },
+            new[] { "RT003", "Starting programs or loading code is not allowed.",
+                @"\bProcessStartInfo\b|\bProcess\.(Start|GetProcess)|\bUseShellExecute\b|\bAssembly\.(Load|LoadFrom|LoadFile|UnsafeLoadFrom)\b|\bActivator\.|\bCSharpCodeProvider\b|\bCSharpCompilation\b" },
+            new[] { "RT004", "Network access is not allowed.",
+                @"\bSystem\.Net\b|\b(HttpClient|WebClient|WebRequest|HttpWebRequest|TcpClient|UdpClient|WebSocket|SmtpClient|WebBrowser|WebView2)\b" },
+            new[] { "RT005", "Native code, unsafe memory and the registry are not allowed.",
+                @"\b(DllImport|LibraryImport|RegistryKey|stackalloc)\b|\bMicrosoft\.Win32\b|\bunsafe\b(?=\s*[\{\w])|\bMarshal\.(Copy|Read|Write|PtrTo|StructureTo|AllocHGlobal|FinalRelease)" },
+            new[] { "RT006", "This looks like a secret. Keys, passwords and tokens do not belong in the add-in.",
+                @"(?i:\b\w*(api_?key|password|passwd|secret|licen[cs]e_?key|access_?token|connection_?string)\w*""?\s*[=:]\s*@?""[^""])|\bAKIA[0-9A-Z]{16}\b|BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{20}|\bgithub_pat_|[a-z]+://[^/\s"":]+:[^@\s""]+@" }
+        };
+        foreach (var item in Files)
+        {
+            string path = item.GetMetadata("FullPath"), text = File.ReadAllText(path);
+            foreach (var rule in rules)
+                foreach (Match match in Regex.Matches(text, rule[2]))
+                {
+                    int line = 1;
+                    for (int i = 0; i < match.Index; i++) if (text[i] == '\n') line++;
+                    Log.LogError("Security", rule[0], null, path, line, 0, 0, 0, rule[1] + " Found: " + (rule[0] == "RT006" ? "(hidden)" : match.Value.Trim()));
+                }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="SecurityRules" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <SecurityFile Include="$(MSBuildProjectDirectory)\*.cs;$(MSBuildProjectDirectory)\*.csv;$(MSBuildProjectDirectory)\*.addin;$(MSBuildProjectDirectory)\*.csproj;$(MSBuildProjectDirectory)\*.json;$(MSBuildProjectDirectory)\*.config"/>
+    </ItemGroup>
+    <CheckSecurityRules Files="@(SecurityFile)"/>
+  </Target>
+</Project>

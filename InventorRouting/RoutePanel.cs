@@ -112,8 +112,8 @@ internal sealed class RoutePanel : RoutingWindow
             var label = Caption("");
             var box = new TextBox();
             fx.Attach(box);
-            box.Enter += (_, _) => lastField = box;
-            box.TextChanged += (_, _) => Typed(entry);
+            box.Enter += (_, _) => Safe.Run(this, () => lastField = box);
+            box.TextChanged += (_, _) => Safe.Run(this, () => Typed(entry));
             Controls.Add(box);
             fields.Add(entry, (label, box));
         }
@@ -129,8 +129,8 @@ internal sealed class RoutePanel : RoutingWindow
         roll = new TextBox { AccessibleName = "Roll (degrees)", Text = "0" };
         Controls.Add(roll);
         fx.Attach(roll);
-        roll.Enter += (_, _) => lastField = roll;
-        roll.TextChanged += (_, _) => Recalculate();
+        roll.Enter += (_, _) => Safe.Run(this, () => lastField = roll);
+        roll.TextChanged += (_, _) => Safe.Run(this, () => Recalculate());
         rotate = Action("+90°", () => { if (Roll(out double r)) roll.Text = ((r + 90) % 360).ToString(CultureInfo.CurrentCulture); });
 
         memberName = Caption("");
@@ -157,9 +157,9 @@ internal sealed class RoutePanel : RoutingWindow
         cancel = Action("Cancel", Close);
         undo.Enabled = false;
 
-        sizes.SelectedIndexChanged += (_, _) => { if (!filling) Apply(sizes.SelectedItem as Option); };
-        inlets.SelectedIndexChanged += (_, _) => RefreshExits();
-        exits.SelectedIndexChanged += (_, _) => Recalculate();
+        sizes.SelectedIndexChanged += (_, _) => Safe.Run(this, () => { if (!filling) Apply(sizes.SelectedItem as Option); });
+        inlets.SelectedIndexChanged += (_, _) => Safe.Run(this, () => RefreshExits());
+        exits.SelectedIndexChanged += (_, _) => Safe.Run(this, () => Recalculate());
         AcceptButton = primary;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && ActiveControl is not ComboBox { DroppedDown: true }) { e.SuppressKeyPress = true; Close(); } };
         CaptureLayout(360, 404, 460);
@@ -182,12 +182,12 @@ internal sealed class RoutePanel : RoutingWindow
     internal void TakeFocus()
     {
         if (!IsHandleCreated || IsDisposed) return;
-        BeginInvoke(new Action(() =>
+        Safe.Later(this, () =>
         {
             if (IsDisposed || !Visible || Paused) return;
             Activate();
             ActiveControl?.Focus();
-        }));
+        });
     }
 
     private Button[] Ports(string name, Action<int> pick) => Enumerable.Range(1, 3).Select(n =>
@@ -200,7 +200,7 @@ internal sealed class RoutePanel : RoutingWindow
     private Button Action(string text, Action click)
     {
         var button = new Button { Text = text, UseMnemonic = false };
-        button.Click += (_, _) => { pressed = button; click(); };
+        button.Click += (_, _) => Safe.Run(this, () => { pressed = button; click(); });
         Controls.Add(button);
         return button;
     }
@@ -594,7 +594,7 @@ internal sealed class RoutePanel : RoutingWindow
         if (center.Checked && next is not (Kind.Straight or Kind.Olet))
         {
             // Return to the Inventor message loop before opening a modal window.
-            BeginInvoke(new Action(() => { if (!IsDisposed && step == Step.Next) CenterRequested?.Invoke(next.ToString()); }));
+            Safe.Later(this, () => { if (!IsDisposed && step == Step.Next) CenterRequested?.Invoke(next.ToString()); });
             return;
         }
         kind = next;

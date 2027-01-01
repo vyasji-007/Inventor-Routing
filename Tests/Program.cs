@@ -92,6 +92,7 @@ internal static class Program
                 ReplaceTest.Swaps();
             }
             if (half is null or "edit") { EditTest.Ports(); EditTest.Keyboard(); EditTest.Dialog(folder ?? ""); }
+            if (half is null or "security") SecurityTest.Run();
             if (half is null or "olet") OletTest.Run(folder ?? "");
             if (half is null or "window") RouteTest.Run(folder ?? "");
             return 0;

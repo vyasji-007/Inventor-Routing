@@ -43,7 +43,8 @@ internal sealed class Library
     {
         root = folder ?? DefaultFolder;
         data = Read<Data>(FileName);
-        if (data?.Schema != Schema || data.Families == null || data.Families.Any(f => f?.Id == null || f.Map == null || f.Table == null)) data = null;
+        // The file could have been changed by something else. An entry that Routing did not write this way is not used.
+        if (data?.Schema != Schema || data.Families == null || !data.Families.Concat(data.Left ?? Array.Empty<Family>()).All(Sound)) data = null;
         // An earlier build could save other parts. They do not belong here.
         else data = data with { Families = data.Families.Where(f => Rules.Types.Contains(f.Type)).ToArray() };
     }
@@ -55,7 +56,14 @@ internal sealed class Library
         if (tables.TryGetValue(family.Table, out var known)) return known;
         return tables[family.Table] = Load(family);
     }
-    private SizeTable Load(Family family) => Read<SizeTable>(TableFile(family.Table)) ?? throw new IOException("The saved sizes of this family are missing. Use Update Content Center.");
+    // A table name becomes a file name, so only the 32 hex digits that Routing writes itself are accepted.
+    private static bool IsName(string table) => table.Length == 32 && table.All(char.IsAsciiHexDigit);
+    private static bool Sound(Family? f) => f is { Id: not null, Library: not null, Folder: not null, Type: not null, Standard: not null, Name: not null, Revision: not null,
+        Map: { DN: not null, DN2: not null, OD: not null, OD2: not null, Wall: not null, Schedule: not null }, Table: not null, Reason: not null, Choice: not null, Warning: not null, SizeNote: not null } &&
+        (f.Table.Length == 0 || IsName(f.Table));
+    private static bool Sound(SizeTable t) => t.Columns != null && t.Rows != null && t.Columns.All(c => c is { Key: not null, Heading: not null, Units: not null }) &&
+        t.Rows.All(r => r?.Id != null && r.Values?.Length == t.Columns.Length && r.Values.All(v => v != null));
+    private SizeTable Load(Family family) => IsName(family.Table) && Read<SizeTable>(TableFile(family.Table)) is SizeTable table && Sound(table) ? table : throw new IOException("The saved sizes of this family are missing. Use Update Content Center.");
 
     // Corrections made by the user stay in place after later updates.
     internal Family Correct(Family family, string type, ColumnMap map)
@@ -275,15 +283,19 @@ internal sealed class Library
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Trace.WriteLine(ex.Message); }
     }
 
+    // Plain data only: fixed types, no type names from the file, no comments and a small depth.
+    internal const long Largest = 256L << 20;
+    private static readonly JsonSerializerOptions Strict = new() { MaxDepth = 8 };
     private static T? Read<T>(string path) where T : class
     {
         try
         {
             if (!File.Exists(path)) return null;
             using var input = File.OpenRead(path);
-            return JsonSerializer.Deserialize<T>(input);
+            if (input.Length > Largest) throw new IOException("The saved file is too large.");
+            return JsonSerializer.Deserialize<T>(input, Strict);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { Trace.WriteLine(ex.Message); return null; }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or NotSupportedException) { Trace.WriteLine(ex.Message); return null; }
     }
 
     private static void Write<T>(string path, T value)
