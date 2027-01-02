@@ -126,8 +126,8 @@ internal static class ReplaceTest
         }
         Check(Swap.Find(Need(Segment.Reducer(here, 70, 48.3, 2, 2, true, 0), true, true), Have(Segment.Reducer(there, 70, 48.3, 2, 2, false, 0)), out _) == null, "Concentric does not replace eccentric");
 
-        // An automatic route from OD 73 to OD 114.3: the fabricated reducer is 114 mm long and the one of Content Center 101.6 mm.
-        // At the target the end stays, and the pipe before it grows by 12.4 mm.
+        // From OD 73 to OD 114.3: the fabricated reducer is 114 mm long and the one of Content Center 101.6 mm.
+        // The end that touches a component stays, and the pipe before it grows by 12.4 mm.
         need = Need(Segment.Reducer(here, 114, 114.3, 5, 6, false, 0), true, false);
         Is(Swap.Find(need, Have(Segment.Reducer(there, 101.6, 114.3, 5, 6, false, 0)), out _), need, "Reducer at the target", -1.24, 0);
         Meets();
